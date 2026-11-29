@@ -158,20 +158,78 @@ tr.live td.active-col { outline: 2px dashed #0891b2; outline-offset: -2px; }
 .btn.icon.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .btn.mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 
-/* ---- phones: big thumb-sized mic at the bottom, controls scroll away ---- */
+.seg .short { display: none; }
+.phone-only { display: none; }
 @media (max-width: 640px) {
-  main { padding: 10px 12px 96px; }
-  .top { padding: 8px 12px; gap: 8px; }
-  .controls { position: static; }
+  .phone-only { display: block; }
+  .pc-only { display: none; }
+}
+
+/* ---- phones ---- */
+@media (max-width: 640px) {
+  main { padding: 8px 10px calc(88px + env(safe-area-inset-bottom)); }
+
+  /* header: title + buttons on one line, class tabs on a full-width scrolling line */
+  .top { flex-wrap: wrap; padding: 8px 10px 6px; gap: 6px 8px; position: static; }
+  .top h1 { font-size: 16px; flex: 1; }
+  .top .btn { padding: 6px 10px; font-size: 14px; }
+  .tabs { order: 3; flex: 1 0 100%; padding-bottom: 2px; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { padding: 5px 10px; font-size: 14px; }
+
+  /* controls: compact, scroll away with the page */
+  .controls { position: static; padding: 4px 0 8px; }
+  .toolbar { gap: 6px; margin-bottom: 8px; }
+  .meta { flex: 1 0 100%; font-size: 13px; }
+  .meta b { font-size: 15px; }
+  .seg { flex: 1 0 100%; }
+  .seg button { flex: 1; padding: 9px 4px; font-size: 14px; }
+  .seg .long { display: none; }
+  .seg .short { display: inline; }
+  .spacer { display: none; }
+  .toolbar .btn { padding: 8px 10px; }
+  #exportBtn { flex: 1; }
+  .progress-row { margin-bottom: 6px; }
+
+  /* entry: search on its own line, score + button below; 16px+ so phones don't zoom */
+  .entry { padding: 8px; gap: 6px; }
+  .entry input { font-size: 16px; padding: 10px; }
+  .search-wrap { flex: 1 0 100%; min-width: 0; }
+  .score-input { flex: 1; width: auto; min-width: 0; }
+  .entry .btn.primary { padding: 10px 16px; }
+  .preview { font-size: 14px; min-height: 0; }
+  .preview:empty { display: none; }
+  .pending { font-size: 16px; }
+  .candidates li { padding: 10px; }
+
+  /* voice panel: last results only */
   .voice-hint { display: none; }
+  .voice { padding: 6px 8px; }
+  .heard-log li:nth-child(n + 3) { display: none; }
+
+  /* table: only the selected exam column, names on one line, tall rows to tap */
+  .table-wrap { overflow: visible; border-radius: 10px; }
+  table { font-size: 16px; table-layout: fixed; }
+  th.other-col, td.other-col { display: none; }
+  th, td { padding: 11px 8px; }
+  th { top: 0; z-index: 2; box-shadow: 0 1px 0 var(--line); }
+  th.idx, td.idx { width: 38px; }
+  td.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  td.score, th.active-col { width: 92px; }
+  td.score.active-col { font-size: 17px; }
+
+  /* big thumb-sized mic at the bottom */
   .btn.mic {
-    position: fixed; inset-inline: 12px; bottom: 12px; z-index: 10;
-    padding: 18px; font-size: 20px; border-radius: 14px;
+    position: fixed; inset-inline: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 10;
+    padding: 16px; font-size: 20px; border-radius: 14px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
   }
   .btn.mic:not(.on) { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .toast { bottom: 92px; max-width: calc(100% - 24px); text-align: center; }
-  .seg button { padding: 6px 8px; font-size: 13px; }
+  .toast { bottom: calc(86px + env(safe-area-inset-bottom)); max-width: calc(100% - 20px); text-align: center; transform: none; inset-inline: 10px; width: auto; border-radius: 12px; }
+
+  dialog { min-width: 0; width: calc(100vw - 24px); padding: 16px; }
+  .dialog-actions .btn { flex: 1; padding: 12px; font-size: 16px; }
+  .drop { padding: 48px 16px; font-size: 16px; }
 }
 
 /* sync dialog */

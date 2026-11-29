@@ -1009,6 +1009,21 @@ function updatePreview() {
 }
 
 // ---------- rendering ----------
+/** «الفرض الأول» → «فرض 1», «الأنشطة المندمجة» → «الأنشطة» (phones) */
+function shortExamLabel(label: string): string {
+  const n = ['الأول', 'الثاني', 'الثالث', 'الرابع'].findIndex((w) => label.includes(w));
+  if (/فرض/.test(label) && n >= 0) return 'فرض ' + (n + 1);
+  if (/أنشطة|الأنشطة/.test(label)) return 'الأنشطة';
+  return label;
+}
+
+const phoneQuery = window.matchMedia('(max-width: 640px)');
+function applyPhoneTexts() {
+  el.search.placeholder = phoneQuery.matches ? 'الاسم أو الرقم… (رقم 5 · منصوري 15)' : 'الاسم أو رقم التلميذ… (مثال: منصوري 15 · #5 15 · رقم 5 15)';
+  el.score.placeholder = phoneQuery.matches ? 'النقطة' : '15.5 / خمسطاش ونص';
+}
+phoneQuery.addEventListener?.('change', applyPhoneTexts);
+applyPhoneTexts();
 function render() {
   const c = active();
   el.drop.hidden = !!c;
@@ -1018,7 +1033,7 @@ function render() {
   if (!c.parsed.exams.some((e) => e.col === S.examCol)) S.examCol = c.parsed.exams[0].col;
   el.meta.innerHTML = `<b>${esc(c.parsed.className)}</b> · ${esc(c.parsed.subject)} · ${c.parsed.students.length} تلميذ`;
   el.examPicker.innerHTML = c.parsed.exams
-    .map((e) => `<button data-col="${e.col}" class="${e.col === S.examCol ? 'active' : ''}">${esc(e.label)}</button>`)
+    .map((e) => `<button data-col="${e.col}" class="${e.col === S.examCol ? 'active' : ''}" title="${esc(e.label)}"><span class="long">${esc(e.label)}</span><span class="short">${esc(shortExamLabel(e.label))}</span></button>`)
     .join('');
   el.undoBtn.disabled = S.undo.length === 0;
   el.exportBtn.textContent = savesInPlace(c) ? '💾 حفظ في الملف' : '⬇ تنزيل نسخة';
@@ -1064,21 +1079,21 @@ function renderTable() {
   if (!c) return;
   const exams = c.parsed.exams;
   el.thead.innerHTML =
-    '<tr><th>#</th><th>الاسم</th>' +
-    exams.map((e) => `<th class="${e.col === S.examCol ? 'active-col' : ''}" style="text-align:center">${esc(e.label)}</th>`).join('') +
+    '<tr><th class="idx">#</th><th class="name">الاسم</th>' +
+    exams.map((e) => `<th class="${e.col === S.examCol ? 'active-col' : 'other-col'}" style="text-align:center">${esc(e.label)}</th>`).join('') +
     '</tr>';
   el.tbody.innerHTML = c.parsed.students
     .map((st, i) => {
       const tds = exams
         .map((e) => {
           const ref = e.col + st.row;
-          const cls = ['score', 'mono', e.col === S.examCol ? 'active-col' : '', ref in c.edits ? 'edited' : ''].join(' ');
+          const cls = ['score', 'mono', e.col === S.examCol ? 'active-col' : 'other-col', ref in c.edits ? 'edited' : ''].join(' ');
           return `<td class="${cls}">${fmt(current(c, st, e.col))}</td>`;
         })
         .join('');
       const pickNo = S.pick ? S.pick.options.indexOf(st) + 1 : 0;
       const rowCls = st.row === S.selRow ? 'hl' : pickNo ? 'opt' : '';
-      return `<tr data-row="${st.row}" class="${rowCls}" ${pickNo ? `data-pickno="${pickNo}"` : ''}><td class="idx">${pickNo ? `<span class="pickno">${pickNo}</span>` : i + 1}</td><td>${esc(st.name)}</td>${tds}</tr>`;
+      return `<tr data-row="${st.row}" class="${rowCls}" ${pickNo ? `data-pickno="${pickNo}"` : ''}><td class="idx">${pickNo ? `<span class="pickno">${pickNo}</span>` : i + 1}</td><td class="name">${esc(st.name)}</td>${tds}</tr>`;
     })
     .join('');
 }
