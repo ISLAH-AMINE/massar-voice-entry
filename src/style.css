@@ -173,3 +173,15 @@ tr.live td.active-col { outline: 2px dashed #0891b2; outline-offset: -2px; }
   .toast { bottom: 92px; max-width: calc(100% - 24px); text-align: center; }
   .seg button { padding: 6px 8px; font-size: 13px; }
 }
+
+/* sync dialog */
+.sync-dlg { width: min(440px, calc(100vw - 32px)); position: relative; }
+.sync-dlg h3 { margin: 0 0 8px; font-size: 19px; }
+.sync-dlg p { font-size: 15px; }
+.sync-dlg .close { position: absolute; top: 8px; left: 8px; }
+.sync-dlg .qr { display: flex; justify-content: center; margin: 8px 0; }
+.sync-dlg .qr svg { width: min(240px, 70vw); height: auto; background: #fff; border-radius: 8px; }
+.sync-dlg .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sync-dlg .row input { flex: 1; min-width: 0; font-size: 13px; padding: 8px; }
+.sync-dlg hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.small { font-size: 13px; }

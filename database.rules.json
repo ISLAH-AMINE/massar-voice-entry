@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && $room.matches(/^[A-Za-z0-9_-]{22}$/)",
+        ".write": "auth != null && $room.matches(/^[A-Za-z0-9_-]{22}$/)",
+        "index": { "$c": { ".validate": "newData.isString() && newData.val().length < 2000" } },
+        "files": { "$c": { ".validate": "newData.isString() && newData.val().length < 2000000" } },
+        "cells": { "$c": { "$k": { ".validate": "newData.isString() && newData.val().length < 1000" } } },
+        "aliases": { "$c": { "$k": { ".validate": "newData.isString() && newData.val().length < 2000" } } },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

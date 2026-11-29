@@ -10,7 +10,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "jszip": "^3.10.1"
+    "firebase": "13.2.0",
+    "jszip": "^3.10.1",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",

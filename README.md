@@ -23,18 +23,34 @@ npm test         # unit + file-integrity tests (needs the .xlsx files in test/fi
 
 The session (files, scores, learned names) autosaves in the browser.
 
-### Phone ⇄ computer
-Each browser keeps its own session, so the phone doesn't see files opened on the PC. To move work across
-(no server, no account — the file only goes where you send it):
-1. On the device that has the work, tap **📤 إرسال**. Phones open the share sheet (send it to yourself on
-   WhatsApp, Telegram, e-mail, Drive…); computers download a `massar-….json` file.
-2. On the other device, open that `.json` with **+ ملفات** (or drop it on the page). It shows what will change
-   and asks first. Classes not open there are added; for open classes the incoming scores are merged in
-   (incoming wins when a cell differs, local-only scores are kept, each cell is checked against the student code).
-3. On the PC, open the original Massar `.xlsx` with **+ ملفات** if it isn't linked yet — the entered scores are
-   kept — then **💾 حفظ في الملف** writes them into the original file.
+### Phone ⇄ computer: real-time sync
+1. On the PC, open the Massar files, tap **🔗 ربط** → **إنشاء ربط جديد**. A QR code appears.
+2. Scan it with the phone's camera. The site opens on the phone and asks to link → **تأكيد**.
+   The classes and scores appear on the phone.
+3. Enter scores on either device: they show up on the other one within a second or two.
+   No internet? Scores are kept on the device and sent when the connection is back.
+4. On the PC, **💾 حفظ في الملف** writes everything into the original Excel file.
 
-Typical use: open the files on the PC → 📤 → open on the phone → enter scores by voice → 📤 → open on the PC → 💾.
+- **Encrypted end to end.** The QR code / link holds a random key that never leaves your devices (it is in the
+  URL `#fragment`, which browsers don't send to servers). Every class file, score and learned name is
+  AES-GCM encrypted before it is sent; the database only stores unreadable text. Don't share the link.
+- Each cell keeps the time of its last change; the newest change wins.
+- Closing a class tab on one device doesn't delete it elsewhere (and it won't be downloaded again there).
+- **📤 إرسال كملف** (in the 🔗 dialog) still exports everything as a `.json` file for use without internet;
+  open it on the other device with **+ ملفات**.
+
+#### Setting up sync (once, by the site owner)
+Uses a free Firebase project (Realtime Database + anonymous sign-in).
+1. [console.firebase.google.com](https://console.firebase.google.com) → **Create a project** (Google Analytics not needed).
+2. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable**.
+3. **Build → Realtime Database → Create database** → location *Belgium (europe-west1)* → **locked mode**.
+4. In the database's **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) → **Publish**.
+5. **Project settings (⚙) → Your apps → Web (`</>`)** → register an app (no Hosting) → copy the `firebaseConfig`
+   values into [`src/sync/config.ts`](src/sync/config.ts). These values are public by design; access is
+   limited by the rules and all data is encrypted.
+
+Dev: `npx firebase-tools emulators:start --only database,auth --project demo-massar` (with a `firebase.json`
+pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
 
 ### Saying / typing an entry
 | Example | Meaning |

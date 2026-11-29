@@ -10,6 +10,10 @@ import { chatterReason, fractionOnly, Stabilizer } from './voice/noise';
 import { checkScore } from './score/validate';
 import { parseStudentRef } from './match/studentRef';
 import { matchCommand, endsWithRestart, COMMAND_WORDS, type Command } from './voice/commands';
+import qrcode from 'qrcode-generator';
+import { SyncEngine, type SyncHost } from './sync/engine';
+import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
+import { firebaseConfig } from './sync/config';
 import { isSessionFileName, sessionFileName, packSession, unpackSession, sameClass, mergeEdits, pruneEdits, type SessionClass, type Edits } from './session';
 
 // ---------- state ----------
@@ -24,6 +28,8 @@ interface ClassState {
   aliases?: Record<string, number>; // learned misheard name → student row
   handle?: FileSystemFileHandle; // the original file on disk (Chrome/Edge on a computer) → save overwrites it
   lastSaved?: Uint8Array; // what we last wrote there (to detect changes made outside the app)
+  times?: Record<string, number>; // sync: when each cell last changed (server clock)
+  syncKey?: string; // sync: opaque class key (not saved; depends on the link)
 }
 interface UndoEntry {
   classId: string;
@@ -59,7 +65,9 @@ const el = {
   tabs: $('tabs'),
   fileInput: $<HTMLInputElement>('fileInput'),
   openBtn: $('openBtn'),
-  sendBtn: $<HTMLButtonElement>('sendBtn'),
+  syncBtn: $<HTMLButtonElement>('syncBtn'),
+  syncDlg: $<HTMLDialogElement>('syncDlg'),
+  syncBody: $('syncBody'),
   drop: $('drop'),
   workspace: $('workspace'),
   meta: $('meta'),
@@ -123,8 +131,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     idbSet('session', {
-      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases, handle, lastSaved }) => ({
-        id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, // file handles survive in IndexedDB
+      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times }) => ({
+        id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times, // file handles survive in IndexedDB
       })),
       activeId: S.activeId,
       examCol: S.examCol,
@@ -188,7 +196,9 @@ async function addFiles(files: FileList | File[] | Opened[]) {
       S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
     }
     S.activeId = id;
-    warnCommandCollisions(S.classes.find((x) => x.id === id)!);
+    const opened = S.classes.find((x) => x.id === id)!;
+    warnCommandCollisions(opened);
+    if (sync) void sync.keyOf(opened).then((k) => unignoreClass(k)).then(() => sync?.classAdded(opened));
   }
   S.selRow = null;
   save();
@@ -202,6 +212,7 @@ async function closeClass(id: string) {
   S.classes = S.classes.filter((x) => x.id !== id);
   S.undo = S.undo.filter((u) => u.classId !== id);
   if (S.activeId === id) S.activeId = S.classes[0]?.id ?? '';
+  if (sync) void sync.keyOf(c).then(ignoreClass); // don't download it again from the other device
   save();
   render();
 }
@@ -229,6 +240,7 @@ function setEdit(c: ClassState, st: Student, col: string, value: number | null |
   if (value === undefined || value === st.scores[col]) delete c.edits[ref];
   else c.edits[ref] = value;
   c.dirty = true;
+  sync?.localChange(c, [ref]);
   S.selRow = st.row;
   save();
   render();
@@ -776,13 +788,19 @@ async function importSession(f: File) {
   for (const p of added) {
     let id = p.inc.fileName;
     while (S.classes.some((c) => c.id === id)) id = '+' + id;
-    S.classes.push({ id, fileName: p.inc.fileName, bytes: p.inc.bytes, parsed: p.parsed, edits: { ...p.inc.edits }, dirty: Object.keys(p.inc.edits).length > 0, aliases: p.inc.aliases });
+    const nc: ClassState = { id, fileName: p.inc.fileName, bytes: p.inc.bytes, parsed: p.parsed, edits: { ...p.inc.edits }, dirty: Object.keys(p.inc.edits).length > 0, aliases: p.inc.aliases };
+    S.classes.push(nc);
     S.activeId = id;
+    sync?.localChange(nc, Object.keys(nc.edits));
+    void sync?.classAdded(nc);
   }
   for (const p of merged) {
     const c = p.local!;
+    const before = c.edits;
     c.edits = p.merge!.edits;
     c.dirty = true;
+    const touched = new Set([...Object.keys(before), ...Object.keys(c.edits)]);
+    sync?.localChange(c, [...touched].filter((r) => before[r] !== c.edits[r]));
     // learned names: keep ours, add theirs (only rows that still hold the same student)
     for (const [k, row] of Object.entries(p.inc.aliases ?? {})) {
       if (c.aliases?.[k] !== undefined) continue;
@@ -827,6 +845,7 @@ function learnAlias(c: ClassState, heardText: string, st: Student) {
   c.aliases = { ...(c.aliases ?? {}), [key]: st.row };
   nameIndex(c).addAlias(heardText, st);
   save();
+  void sync?.pushAliases(c);
   logHeard(`تعلّمت: «${heardText}» = ${st.name}`, 'ok', heardText);
 }
 
@@ -994,7 +1013,6 @@ function render() {
   const c = active();
   el.drop.hidden = !!c;
   el.workspace.hidden = !c;
-  el.sendBtn.hidden = !S.classes.length;
   renderTabs();
   if (!c) return;
   if (!c.parsed.exams.some((e) => e.col === S.examCol)) S.examCol = c.parsed.exams[0].col;
@@ -1362,7 +1380,6 @@ window.addEventListener(
   true,
 );
 el.exportBtn.addEventListener('click', exportActive);
-el.sendBtn.addEventListener('click', sendSession);
 
 el.pick.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pick]');
@@ -1395,10 +1412,214 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('beforeunload', (e) => {
-  if (S.classes.some((c) => c.dirty)) e.preventDefault(); // data is autosaved, but remind about export
+  // data is autosaved (and synced), but remind about saving into Excel on the computer
+  if (S.classes.some((c) => c.dirty) && (canWriteFiles() || !sync)) e.preventDefault();
 });
 
+// ---------- real-time sync between the user's devices (end-to-end encrypted) ----------
+interface SyncSaved extends LinkInfo {
+  ignored?: string[]; // class keys closed on this device
+}
+let sync: SyncEngine | null = null;
+let syncSaved: SyncSaved | null = null;
+let syncDetail = '';
+
+/** Firebase settings: the real project, or (dev only, ?emu) the local emulator. */
+function syncSetup(): { config: Record<string, string>; emulator?: { host: string; dbPort: number; authPort: number } } | null {
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('emu')) {
+    return {
+      config: { apiKey: 'demo-key', projectId: 'demo-massar', databaseURL: 'http://127.0.0.1:9000?ns=demo-massar' },
+      emulator: { host: '127.0.0.1', dbPort: 9000, authPort: 9099 },
+    };
+  }
+  return firebaseConfig ? { config: firebaseConfig } : null;
+}
+
+function saveSyncLink() {
+  idbSet('sync', syncSaved ?? null).catch(() => undefined);
+}
+function ignoreClass(key: string) {
+  if (!syncSaved) return;
+  syncSaved.ignored = [...new Set([...(syncSaved.ignored ?? []), key])];
+  saveSyncLink();
+}
+function unignoreClass(key: string) {
+  if (!syncSaved?.ignored?.includes(key)) return;
+  syncSaved.ignored = syncSaved.ignored.filter((k) => k !== key);
+  saveSyncLink();
+}
+
+let syncRenderTimer: number | undefined;
+const syncHost: SyncHost = {
+  classes: () => S.classes,
+  async addRemoteClass(fileName, bytes) {
+    let parsed: MassarFile;
+    try {
+      parsed = await parseMassar(bytes);
+    } catch {
+      return null;
+    }
+    const same = S.classes.find((c) => sameClass(c.parsed, parsed));
+    if (same) return same;
+    let id = fileName;
+    while (S.classes.some((c) => c.id === id)) id = '+' + id;
+    const c: ClassState = { id, fileName, bytes, parsed, edits: {}, dirty: false };
+    S.classes.push(c);
+    if (!S.activeId) S.activeId = id;
+    toast(`🔗 وصل من الجهاز الآخر: ${parsed.className || fileName}`);
+    save();
+    render();
+    return c;
+  },
+  changed() {
+    save();
+    clearTimeout(syncRenderTimer);
+    syncRenderTimer = window.setTimeout(() => {
+      render();
+      if (S.selRow != null) scrollToRow(S.selRow);
+    }, 60);
+  },
+  ignored: (key) => !!syncSaved?.ignored?.includes(key),
+};
+
+async function startSync(link: SyncSaved) {
+  const setup = syncSetup();
+  if (!setup) return;
+  sync?.stop();
+  syncSaved = link;
+  const { FirebaseTransport } = await import('./sync/firebase'); // loaded only when sync is used
+  const engine = new SyncEngine(link, new FirebaseTransport(setup.config, setup.emulator), syncHost);
+  sync = engine;
+  engine.onStatus = (_s, detail) => {
+    syncDetail = detail ?? '';
+    renderSync();
+  };
+  renderSync();
+  try {
+    await engine.start();
+  } catch (e: any) {
+    toast('🔗 تعذّر الاتصال بالمزامنة: ' + (e?.message ?? e), true);
+  }
+}
+
+function stopSync() {
+  sync?.stop();
+  sync = null;
+  syncSaved = null;
+  saveSyncLink();
+  renderSync();
+}
+
+function renderSync() {
+  const s = sync?.status;
+  const [label, title] = !sync
+    ? ['🔗 ربط', 'ربط الهاتف والحاسوب (مزامنة فورية)']
+    : s === 'online'
+      ? ['🟢 متزامن', 'متصل: النقط تظهر فوراً على الأجهزة المرتبطة']
+      : s === 'offline'
+        ? ['🟠 غير متصل', 'لا إنترنت: النقط محفوظة هنا وتُرسل عند عودة الاتصال']
+        : s === 'error'
+          ? ['🔴 المزامنة', 'خطأ في المزامنة: ' + syncDetail]
+          : ['⏳ ربط…', 'جارٍ الاتصال…'];
+  el.syncBtn.textContent = label;
+  el.syncBtn.title = title;
+  if (el.syncDlg.open) renderSyncDialog();
+}
+
+function qrSvg(text: string): string {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 3, scalable: true });
+}
+
+function renderSyncDialog() {
+  const body = el.syncBody;
+  if (!syncSetup()) {
+    body.innerHTML = `<h3>🔗 المزامنة</h3><p>المزامنة الفورية غير مفعّلة بعد في هذا الموقع.</p>
+      <p class="muted small">في الانتظار يمكنك نقل العمل بملف:</p>
+      <button type="button" class="btn ghost" data-sync="send">📤 إرسال كملف</button>`;
+    return;
+  }
+  if (!sync || !syncSaved) {
+    body.innerHTML = `<h3>🔗 ربط الهاتف والحاسوب</h3>
+      <p>بعد الربط تظهر الأقسام والنقط على الجهازين فوراً.<br>كل شيء مشفّر على جهازك قبل إرساله: لا أحد غيرك يستطيع قراءة الأسماء أو النقط.</p>
+      <button type="button" class="btn primary" data-sync="create">إنشاء ربط جديد</button>
+      <p class="muted small">أو: لديك رابط ربط من جهاز آخر؟ امسح رمزه بكاميرا هذا الجهاز، أو الصقه هنا:</p>
+      <div class="row"><input id="syncPaste" placeholder="https://…#link=…" dir="ltr" /><button type="button" class="btn ghost" data-sync="paste">ربط</button></div>
+      <hr><button type="button" class="btn ghost small" data-sync="send">📤 إرسال كملف (بدون إنترنت)</button>`;
+    return;
+  }
+  const url = linkUrl(location.href, syncSaved);
+  const s = sync.status;
+  body.innerHTML = `<h3>${el.syncBtn.textContent}</h3>
+    <p class="muted small">${esc(el.syncBtn.title)}</p>
+    <p><b>لربط جهاز آخر</b> (الهاتف): امسح هذا الرمز بكاميرا الهاتف، أو أرسل له الرابط.</p>
+    <div class="qr">${qrSvg(url)}</div>
+    <div class="row"><input id="syncUrl" readonly dir="ltr" value="${esc(url)}" /><button type="button" class="btn ghost" data-sync="copy">نسخ</button></div>
+    <p class="err small">⚠ هذا الرابط هو مفتاح نقطك: لا ترسله إلا لأجهزتك.</p>
+    ${s === 'error' ? `<p class="err small">${esc(syncDetail)}</p>` : ''}
+    <hr><div class="row">
+      <button type="button" class="btn ghost small" data-sync="send">📤 إرسال كملف</button>
+      <button type="button" class="btn ghost small" data-sync="unlink">إلغاء الربط على هذا الجهاز</button>
+    </div>`;
+}
+
+function openSyncDialog() {
+  renderSyncDialog();
+  if (!el.syncDlg.open) el.syncDlg.showModal();
+}
+
+async function linkFrom(text: string, fromUrl = false) {
+  const link = parseLink(text);
+  if (!link) return toast('رابط الربط غير صالح', true);
+  if (syncSaved?.room === link.room) return toast('🔗 هذا الجهاز مرتبط بهذا الرابط من قبل');
+  if (!syncSetup()) return toast('المزامنة غير مفعّلة في هذا الموقع', true);
+  if (el.syncDlg.open) el.syncDlg.close();
+  const msg = syncSaved
+    ? 'هذا الجهاز مرتبط برابط آخر. الانتقال إلى هذا الرابط الجديد؟'
+    : `🔗 ربط هذا الجهاز ${fromUrl ? 'بالجهاز الذي أرسل الرابط' : ''}؟<br><span class="muted small">ستظهر هنا أقسامه ونقطه، وما تُدخله هنا يظهر هناك.</span>`;
+  if (!(await ask(msg))) return;
+  await startSync({ ...link });
+  saveSyncLink();
+  toast('🔗 تمّ الربط');
+}
+
+el.syncBtn.addEventListener('click', openSyncDialog);
+el.syncDlg.addEventListener('click', async (e) => {
+  const t = e.target as HTMLElement;
+  if (t === el.syncDlg) return el.syncDlg.close(); // click on the backdrop
+  const action = t.closest<HTMLElement>('[data-sync]')?.dataset.sync;
+  if (action === 'close') el.syncDlg.close();
+  else if (action === 'send') {
+    el.syncDlg.close();
+    void sendSession();
+  } else if (action === 'create') {
+    await startSync(newLink());
+    saveSyncLink();
+    renderSyncDialog();
+  } else if (action === 'paste') void linkFrom(($('syncPaste') as HTMLInputElement).value);
+  else if (action === 'copy') {
+    const inp = $('syncUrl') as HTMLInputElement;
+    inp.select();
+    navigator.clipboard?.writeText(inp.value).then(() => toast('نُسخ الرابط'), () => document.execCommand('copy'));
+  } else if (action === 'unlink') {
+    if (!(await ask('إلغاء الربط على هذا الجهاز؟<br><span class="muted small">الأقسام والنقط تبقى هنا، لكن لن تُزامَن بعد الآن.</span>'))) return;
+    stopSync();
+    openSyncDialog();
+  }
+});
+
+/** Opened from a scanned QR code / shared link: #link=… */
+function linkFromLocation() {
+  if (!/link=/.test(location.hash)) return;
+  const text = location.hash;
+  history.replaceState(null, '', location.pathname + location.search); // keep the key out of history/bookmarks
+  void linkFrom(text, true);
+}
+
 if (import.meta.env.DEV) {
+  (window as any).__sync = () => sync;
   (window as any).__S = S;
   (window as any).__utter = (...alts: string[]) => handleUtterance(alts); // simulate speech
   (window as any).__interim = (t: string) => onInterim(t); // simulate partial speech
@@ -1414,8 +1635,13 @@ if (import.meta.env.DEV) {
 }
 
 // ---------- boot ----------
-restore().then(() => {
+restore().then(async () => {
   render();
   renderMic(false);
+  renderSync();
   if (active()) el.search.focus();
+  const saved = await idbGet<SyncSaved | null>('sync').catch(() => null);
+  if (saved?.room && saved.key && syncSetup()) void startSync(saved);
+  linkFromLocation();
 });
+window.addEventListener('hashchange', linkFromLocation);

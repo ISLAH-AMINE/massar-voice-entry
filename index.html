@@ -18,14 +18,14 @@
         + ملفات
         <input id="fileInput" type="file" accept=".xlsx,.json,application/json" multiple hidden />
       </label>
-      <button id="sendBtn" class="btn ghost" title="إرسال الأقسام والنقط إلى جهاز آخر (الهاتف ⇄ الحاسوب)" hidden>📤 إرسال</button>
+      <button id="syncBtn" class="btn ghost" title="ربط الهاتف والحاسوب (مزامنة فورية)">🔗 ربط</button>
     </header>
 
     <main id="app">
       <section id="drop" class="drop">
         <p>اسحب ملفات Massar (‎.xlsx‎) هنا</p>
         <p class="muted">أو استعمل زر «+ ملفات»</p>
-        <p class="muted small">بدأت على جهاز آخر؟ اضغط هناك «📤 إرسال»، ثم افتح الملف ‎.json‎ هنا بزر «+ ملفات»</p>
+        <p class="muted small">بدأت على جهاز آخر؟ اضغط هناك «🔗 ربط» وامسح الرمز بكاميرا هذا الجهاز</p>
       </section>
 
       <section id="workspace" hidden>
@@ -85,6 +85,11 @@
           <button value="cancel" class="btn ghost">إلغاء</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="syncDlg" class="sync-dlg">
+      <button type="button" class="btn ghost icon close" data-sync="close" title="إغلاق">×</button>
+      <div id="syncBody"></div>
     </dialog>
 
     <div id="toast" class="toast" hidden></div>
