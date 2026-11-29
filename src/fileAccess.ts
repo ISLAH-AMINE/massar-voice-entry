@@ -27,6 +27,10 @@ const XLSX_TYPES = [
     description: 'Massar Excel',
     accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] },
   },
+  {
+    description: 'جلسة من جهاز آخر',
+    accept: { 'application/json': ['.json'] },
+  },
 ];
 
 /** Open files with the system picker (keeps a handle for saving). null = cancelled. */
@@ -34,8 +38,11 @@ export async function pickFiles(): Promise<Opened[] | null> {
   try {
     const handles: FileSystemFileHandle[] = await w.showOpenFilePicker({ multiple: true, types: XLSX_TYPES, id: 'massar' });
     // ask for edit permission now, while the click still counts as a user action
-    for (const h of handles) await requestWrite(h).catch(() => undefined);
-    return Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle })));
+    const xlsx = handles.filter((h) => /\.xlsx$/i.test(h.name));
+    for (const h of xlsx) await requestWrite(h).catch(() => undefined);
+    return Promise.all(
+      handles.map(async (h) => ({ file: await h.getFile(), handle: xlsx.includes(h) ? h : undefined })),
+    );
   } catch (e: any) {
     if (e?.name === 'AbortError') return null; // user closed the picker
     throw e;

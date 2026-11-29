@@ -10,9 +10,9 @@ import { chatterReason, fractionOnly, Stabilizer } from './voice/noise';
 import { checkScore } from './score/validate';
 import { parseStudentRef } from './match/studentRef';
 import { matchCommand, endsWithRestart, COMMAND_WORDS, type Command } from './voice/commands';
+import { isSessionFileName, sessionFileName, packSession, unpackSession, sameClass, mergeEdits, pruneEdits, type SessionClass, type Edits } from './session';
 
 // ---------- state ----------
-type Edits = Record<string, number | null>; // "G18" -> value (null = cleared)
 
 interface ClassState {
   id: string; // file name
@@ -59,6 +59,7 @@ const el = {
   tabs: $('tabs'),
   fileInput: $<HTMLInputElement>('fileInput'),
   openBtn: $('openBtn'),
+  sendBtn: $<HTMLButtonElement>('sendBtn'),
   drop: $('drop'),
   workspace: $('workspace'),
   meta: $('meta'),
@@ -151,8 +152,12 @@ async function restore() {
 async function addFiles(files: FileList | File[] | Opened[]) {
   const list: Opened[] = Array.from(files as ArrayLike<File | Opened>).map((x) => (x instanceof File ? { file: x } : x));
   for (const { file: f, handle } of list) {
+    if (isSessionFileName(f.name)) {
+      await importSession(f);
+      continue;
+    }
     if (!f.name.toLowerCase().endsWith('.xlsx')) {
-      toast(`${f.name}: ليس ملف xlsx`, true);
+      toast(`${f.name}: ليس ملف xlsx ولا ملف جلسة`, true);
       continue;
     }
     const bytes = new Uint8Array(await f.arrayBuffer());
@@ -163,16 +168,27 @@ async function addFiles(files: FileList | File[] | Opened[]) {
       toast(`${f.name}: ${e.message ?? e}`, true);
       continue;
     }
-    const existing = S.classes.find((c) => c.id === f.name);
-    if (existing) {
+    // same class already open (by name, or e.g. received from the phone under another name)?
+    const same = S.classes.find((c) => c.id === f.name && sameClass(c.parsed, parsed)) ?? S.classes.find((c) => sameClass(c.parsed, parsed));
+    const existing = same ?? S.classes.find((c) => c.id === f.name);
+    let id = f.name;
+    if (same) {
+      // reopened (e.g. to allow saving into the original file, or after scores came from the phone):
+      // keep the entered scores, link to this file
+      const edits = pruneEdits(parsed, same.edits);
+      const n = Object.keys(edits).length;
+      Object.assign(same, { fileName: f.name, bytes, parsed, edits, dirty: n > 0, handle: handle ?? same.handle, lastSaved: undefined });
+      id = same.id;
+      if (n) toast(`${f.name}: رُبط بالملف — النقط المُدخلة محفوظة (${n})`);
+    } else if (existing) {
       if (Object.keys(existing.edits).length && !(await ask(`${f.name} مفتوح وفيه تعديلات غير مصدّرة. استبداله وحذف التعديلات؟`))) continue;
       Object.assign(existing, { bytes, parsed, edits: {}, dirty: false, handle, lastSaved: undefined });
       S.undo = S.undo.filter((u) => u.classId !== f.name);
     } else {
       S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
     }
-    S.activeId = f.name;
-    warnCommandCollisions(S.classes.find((x) => x.id === f.name)!);
+    S.activeId = id;
+    warnCommandCollisions(S.classes.find((x) => x.id === id)!);
   }
   S.selRow = null;
   save();
@@ -697,6 +713,99 @@ function downloadCopy(c: ClassState, out: Uint8Array, nEdits: number) {
   toast(`⬇ نُزّلت نسخة ${c.fileName} (${nEdits} تعديل)`);
 }
 
+// ---------- phone ⇄ computer: session file ----------
+/** Send every open class (files + entered scores) as one .json file: share sheet on phones, download elsewhere. */
+async function sendSession() {
+  if (!S.classes.length) return toast('لا توجد أقسام مفتوحة لإرسالها', true);
+  const name = sessionFileName();
+  const text = packSession(S.classes);
+  const file = new File([text], name, { type: 'application/json' });
+  const nav = navigator as any;
+  if (nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file], title: 'Massar — النقط' });
+      return toast('📤 أُرسل. افتح الملف على الجهاز الآخر بزر «+ ملفات»');
+    } catch (e: any) {
+      if (e?.name === 'AbortError') return; // closed the share sheet
+      // sharing failed: fall back to a download
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`📤 نُزّل ${name} — أرسله لنفسك (واتساب، بريد…) وافتحه على الجهاز الآخر بزر «+ ملفات»`);
+}
+
+/** Open a session file from the other device: add its classes / merge its scores. */
+async function importSession(f: File) {
+  let incoming: SessionClass[];
+  try {
+    incoming = unpackSession(await f.text()).classes;
+  } catch (e: any) {
+    return toast(`${f.name}: ${e.message ?? e}`, true);
+  }
+  const plan: { local?: ClassState; inc: SessionClass; parsed: MassarFile; merge?: ReturnType<typeof mergeEdits> }[] = [];
+  for (const inc of incoming) {
+    let parsed: MassarFile;
+    try {
+      parsed = await parseMassar(inc.bytes);
+    } catch (e: any) {
+      toast(`${inc.fileName}: ${e.message ?? e}`, true);
+      continue;
+    }
+    const local = S.classes.find((c) => sameClass(c.parsed, parsed));
+    plan.push({ local, inc, parsed, merge: local && mergeEdits(local, { parsed, edits: inc.edits }) });
+  }
+  if (!plan.length) return;
+  const added = plan.filter((p) => !p.local);
+  const merged = plan.filter((p) => p.merge && p.merge.added + p.merge.changed > 0);
+  const nNew = merged.reduce((n, p) => n + p.merge!.added, 0);
+  const nChanged = merged.reduce((n, p) => n + p.merge!.changed, 0);
+  if (!added.length && !merged.length) return toast('📥 لا جديد: كل النقط في هذا الملف موجودة هنا');
+  const lines = [
+    ...added.map((p) => `➕ قسم جديد: <b>${esc(p.parsed.className || p.inc.fileName)}</b> (${Object.keys(p.inc.edits).length} نقطة)`),
+    ...merged.map(
+      (p) =>
+        `✏️ <b>${esc(p.local!.parsed.className || p.local!.fileName)}</b>: ${p.merge!.added} نقطة جديدة` +
+        (p.merge!.changed ? ` · <span class="err">${p.merge!.changed} تختلف عن الموجودة هنا وستُستبدل</span>` : ''),
+    ),
+  ];
+  if (!(await ask(`📥 استيراد النقط من <b>${esc(f.name)}</b>؟<br>${lines.join('<br>')}`))) return;
+  for (const p of added) {
+    let id = p.inc.fileName;
+    while (S.classes.some((c) => c.id === id)) id = '+' + id;
+    S.classes.push({ id, fileName: p.inc.fileName, bytes: p.inc.bytes, parsed: p.parsed, edits: { ...p.inc.edits }, dirty: Object.keys(p.inc.edits).length > 0, aliases: p.inc.aliases });
+    S.activeId = id;
+  }
+  for (const p of merged) {
+    const c = p.local!;
+    c.edits = p.merge!.edits;
+    c.dirty = true;
+    // learned names: keep ours, add theirs (only rows that still hold the same student)
+    for (const [k, row] of Object.entries(p.inc.aliases ?? {})) {
+      if (c.aliases?.[k] !== undefined) continue;
+      if (c.parsed.students.some((s) => s.row === row)) c.aliases = { ...(c.aliases ?? {}), [k]: row };
+    }
+    indexes.delete(c.parsed); // rebuild with the new aliases
+    S.activeId = c.id;
+  }
+  S.selRow = null;
+  save();
+  render();
+  const c = active();
+  toast(
+    `📥 استُورد: ${nNew + nChanged} نقطة` +
+      (added.length ? ` · ${added.length} قسم جديد` : '') +
+      (c && savesInPlace(c)
+        ? ' — اضغط «💾 حفظ في الملف» لكتابتها في Excel'
+        : canWriteFiles()
+          ? ' — لحفظها في ملف Excel الأصلي: افتحه بزر «+ ملفات» ثم «💾 حفظ»'
+          : ''),
+  );
+}
+
 // ---------- name matching ----------
 const indexes = new WeakMap<MassarFile, NameIndex<Student>>();
 function nameIndex(c: ClassState): NameIndex<Student> {
@@ -885,6 +994,7 @@ function render() {
   const c = active();
   el.drop.hidden = !!c;
   el.workspace.hidden = !c;
+  el.sendBtn.hidden = !S.classes.length;
   renderTabs();
   if (!c) return;
   if (!c.parsed.exams.some((e) => e.col === S.examCol)) S.examCol = c.parsed.exams[0].col;
@@ -1252,6 +1362,7 @@ window.addEventListener(
   true,
 );
 el.exportBtn.addEventListener('click', exportActive);
+el.sendBtn.addEventListener('click', sendSession);
 
 el.pick.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pick]');

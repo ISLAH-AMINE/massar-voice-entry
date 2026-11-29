@@ -23,6 +23,19 @@ npm test         # unit + file-integrity tests (needs the .xlsx files in test/fi
 
 The session (files, scores, learned names) autosaves in the browser.
 
+### Phone ⇄ computer
+Each browser keeps its own session, so the phone doesn't see files opened on the PC. To move work across
+(no server, no account — the file only goes where you send it):
+1. On the device that has the work, tap **📤 إرسال**. Phones open the share sheet (send it to yourself on
+   WhatsApp, Telegram, e-mail, Drive…); computers download a `massar-….json` file.
+2. On the other device, open that `.json` with **+ ملفات** (or drop it on the page). It shows what will change
+   and asks first. Classes not open there are added; for open classes the incoming scores are merged in
+   (incoming wins when a cell differs, local-only scores are kept, each cell is checked against the student code).
+3. On the PC, open the original Massar `.xlsx` with **+ ملفات** if it isn't linked yet — the entered scores are
+   kept — then **💾 حفظ في الملف** writes them into the original file.
+
+Typical use: open the files on the PC → 📤 → open on the phone → enter scores by voice → 📤 → open on the PC → 💾.
+
 ### Saying / typing an entry
 | Example | Meaning |
 |---|---|

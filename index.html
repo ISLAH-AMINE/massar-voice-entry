@@ -16,14 +16,16 @@
       <nav id="tabs" class="tabs"></nav>
       <label id="openBtn" class="btn ghost" title="فتح ملفات Massar">
         + ملفات
-        <input id="fileInput" type="file" accept=".xlsx" multiple hidden />
+        <input id="fileInput" type="file" accept=".xlsx,.json,application/json" multiple hidden />
       </label>
+      <button id="sendBtn" class="btn ghost" title="إرسال الأقسام والنقط إلى جهاز آخر (الهاتف ⇄ الحاسوب)" hidden>📤 إرسال</button>
     </header>
 
     <main id="app">
       <section id="drop" class="drop">
         <p>اسحب ملفات Massar (‎.xlsx‎) هنا</p>
         <p class="muted">أو استعمل زر «+ ملفات»</p>
+        <p class="muted small">بدأت على جهاز آخر؟ اضغط هناك «📤 إرسال»، ثم افتح الملف ‎.json‎ هنا بزر «+ ملفات»</p>
       </section>
 
       <section id="workspace" hidden>
