@@ -3,6 +3,7 @@ import { normalizeArabic } from './text/normalize';
 import { NameIndex, type MatchResult } from './match/names';
 import { parseScore, extractTrailingScore, type Extracted } from './score/darija';
 import { idbGet, idbSet } from './store';
+import { canWriteFiles, pickFiles, openedFromDrop, ensureWritable, readHandle, writeHandle, sameBytes, writeErrorMessage, type Opened } from './fileAccess';
 import { Recognizer, type FinalResult } from './voice/recognizer';
 import { interpret, interpretOne, SURE_MATCH } from './voice/interpret';
 import { chatterReason, fractionOnly, Stabilizer } from './voice/noise';
@@ -21,6 +22,8 @@ interface ClassState {
   edits: Edits;
   dirty: boolean; // edits since last export
   aliases?: Record<string, number>; // learned misheard name → student row
+  handle?: FileSystemFileHandle; // the original file on disk (Chrome/Edge on a computer) → save overwrites it
+  lastSaved?: Uint8Array; // what we last wrote there (to detect changes made outside the app)
 }
 interface UndoEntry {
   classId: string;
@@ -55,6 +58,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const el = {
   tabs: $('tabs'),
   fileInput: $<HTMLInputElement>('fileInput'),
+  openBtn: $('openBtn'),
   drop: $('drop'),
   workspace: $('workspace'),
   meta: $('meta'),
@@ -118,7 +122,9 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     idbSet('session', {
-      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases }) => ({ id, fileName, bytes, edits, dirty, aliases })),
+      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases, handle, lastSaved }) => ({
+        id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, // file handles survive in IndexedDB
+      })),
       activeId: S.activeId,
       examCol: S.examCol,
       undo: S.undo.slice(-200),
@@ -142,8 +148,9 @@ async function restore() {
 }
 
 // ---------- file loading ----------
-async function addFiles(files: FileList | File[]) {
-  for (const f of Array.from(files)) {
+async function addFiles(files: FileList | File[] | Opened[]) {
+  const list: Opened[] = Array.from(files as ArrayLike<File | Opened>).map((x) => (x instanceof File ? { file: x } : x));
+  for (const { file: f, handle } of list) {
     if (!f.name.toLowerCase().endsWith('.xlsx')) {
       toast(`${f.name}: ليس ملف xlsx`, true);
       continue;
@@ -159,10 +166,10 @@ async function addFiles(files: FileList | File[]) {
     const existing = S.classes.find((c) => c.id === f.name);
     if (existing) {
       if (Object.keys(existing.edits).length && !(await ask(`${f.name} مفتوح وفيه تعديلات غير مصدّرة. استبداله وحذف التعديلات؟`))) continue;
-      Object.assign(existing, { bytes, parsed, edits: {}, dirty: false });
+      Object.assign(existing, { bytes, parsed, edits: {}, dirty: false, handle, lastSaved: undefined });
       S.undo = S.undo.filter((u) => u.classId !== f.name);
     } else {
-      S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false });
+      S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
     }
     S.activeId = f.name;
     warnCommandCollisions(S.classes.find((x) => x.id === f.name)!);
@@ -629,26 +636,65 @@ function setPtt(on: boolean) {
   toast(on ? '✋ اضغط مطولاً على الزر (أو المسافة) وتكلم' : '🎤 الاستماع المستمر');
 }
 
-// ---------- export ----------
+// ---------- save / export ----------
+/** True when «save» will overwrite the original file on disk. */
+const savesInPlace = (c: ClassState) => !!c.handle && canWriteFiles();
+
 async function exportActive() {
   const c = active();
   if (!c) return;
+  const edits = new Map(Object.entries(c.edits));
+  let out: Uint8Array;
   try {
-    const edits = new Map(Object.entries(c.edits));
-    const out = await exportMassar(c.bytes, edits);
-    const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = c.fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    c.dirty = false;
-    save();
-    render();
-    toast(`⬇ ${c.fileName} (${edits.size} تعديل)`);
+    out = await exportMassar(c.bytes, edits);
   } catch (e: any) {
-    toast('فشل التصدير: ' + (e.message ?? e), true);
+    return toast('فشل التصدير: ' + (e.message ?? e), true);
   }
+  if (savesInPlace(c)) return saveInPlace(c, out, edits.size);
+  downloadCopy(c, out, edits.size);
+}
+
+/** Overwrite the original .xlsx (same folder, same name). */
+async function saveInPlace(c: ClassState, out: Uint8Array, nEdits: number) {
+  const h = c.handle!;
+  const access = await ensureWritable(h);
+  if (access === 'needs-click') return toast('انقر على زر «💾 حفظ» مرة للسماح بتعديل الملف', true);
+  if (access === 'denied') {
+    toast('لم يُسمح بتعديل الملف الأصلي — نزّلت نسخة بدلاً منه', true);
+    return downloadCopy(c, out, nEdits);
+  }
+  try {
+    // changed outside the app since we opened / last saved it? (new Massar export, Excel…)
+    const onDisk = await readHandle(h);
+    if (!sameBytes(onDisk, c.bytes) && !sameBytes(onDisk, c.lastSaved)) {
+      const ok = await ask(
+        `الملف <b>${esc(c.fileName)}</b> تغيّر على القرص منذ فتحه هنا (ربما من Massar أو Excel).<br>استبداله بالنقط المُدخلة هنا؟`,
+      );
+      if (!ok) return toast('لم يُحفظ. افتح الملف من جديد لترى نسخته الحالية.');
+    }
+    await writeHandle(h, out);
+  } catch (e: any) {
+    return toast(writeErrorMessage(e), true);
+  }
+  c.lastSaved = out;
+  c.dirty = false;
+  save();
+  render();
+  toast(`💾 حُفظ في الملف الأصلي ${c.fileName} (${nEdits} تعديل)`);
+}
+
+/** No handle (phone, Firefox, or opened the old way): download a copy with the same name. */
+function downloadCopy(c: ClassState, out: Uint8Array, nEdits: number) {
+  const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = c.fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  c.dirty = false;
+  save();
+  render();
+  toast(`⬇ نُزّلت نسخة ${c.fileName} (${nEdits} تعديل)`);
 }
 
 // ---------- name matching ----------
@@ -847,6 +893,10 @@ function render() {
     .map((e) => `<button data-col="${e.col}" class="${e.col === S.examCol ? 'active' : ''}">${esc(e.label)}</button>`)
     .join('');
   el.undoBtn.disabled = S.undo.length === 0;
+  el.exportBtn.textContent = savesInPlace(c) ? '💾 حفظ في الملف' : '⬇ تنزيل نسخة';
+  el.exportBtn.title = savesInPlace(c)
+    ? `يكتب النقط في الملف الأصلي ${c.fileName} (نفس المجلد ونفس الاسم)`
+    : 'هذا المتصفح لا يسمح بتعديل الملف الأصلي: ينزّل نسخة بنفس الاسم';
   renderProgress();
   renderTable();
   renderPick();
@@ -986,6 +1036,14 @@ el.confirm.addEventListener('cancel', (e) => {
 });
 
 // ---------- events ----------
+// Chrome/Edge on a computer: open with the system picker so «save» can overwrite the original file
+el.openBtn.addEventListener('click', (e) => {
+  if (!canWriteFiles()) return; // default: the hidden <input type=file>
+  e.preventDefault();
+  pickFiles()
+    .then((opened) => opened && addFiles(opened))
+    .catch((err) => toast('تعذّر فتح الملفات: ' + (err?.message ?? err), true));
+});
 el.fileInput.addEventListener('change', () => {
   if (el.fileInput.files) addFiles(el.fileInput.files);
   el.fileInput.value = '';
@@ -1000,7 +1058,7 @@ window.addEventListener('dragleave', (e) => {
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   document.body.classList.remove('dragging');
-  if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files);
+  if (e.dataTransfer?.files.length) openedFromDrop(e.dataTransfer).then(addFiles);
 });
 
 el.tabs.addEventListener('click', (e) => {
@@ -1240,6 +1298,7 @@ if (import.meta.env.DEV) {
     return fake;
   };
   (window as any).__final = (text: string, confidence = 0) => handleUtterance([text], confidence);
+  (window as any).__addOpened = (opened: Opened[]) => addFiles(opened); // open files that come with a handle
   (window as any).__collisions = () => S.classes.map((c) => [c.parsed.className, warnCommandCollisions(c)]);
 }
 

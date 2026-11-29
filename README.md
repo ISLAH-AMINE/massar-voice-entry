@@ -9,8 +9,17 @@ npm test         # unit + file-integrity tests (needs the .xlsx files in test/fi
 ## Use
 1. Drop Massar `export_notesCC_*.xlsx` files on the page — one tab per class.
 2. Pick the exam column (الفرض الأول / الثاني / الثالث / الأنشطة).
-3. Enter scores by voice (🎤 استماع) or by typing, then **⬇ تصدير الملف**.
-   The exported file is the original with only the edited score cells changed.
+3. Enter scores by voice (🎤 استماع) or by typing, then **💾 حفظ في الملف**.
+   Only the edited score cells change; everything else in the file stays byte-identical.
+
+### Saving into the original file
+- **Chrome / Edge on a computer:** open the files with **+ ملفات** (or drag them onto the page) and allow
+  editing when asked. **💾 حفظ في الملف** then overwrites the original file — same folder, same name.
+  The app remembers the file after a reload (Chrome may ask to allow editing again: click 💾 once).
+- If the file changed on disk since you opened it (e.g. a new Massar export), the app asks before overwriting.
+- If the file is open in Excel, saving fails with a message: close it in Excel and save again.
+- **Phones, Firefox, Safari** can't write to files: the button becomes **⬇ تنزيل نسخة** and downloads a copy
+  with the same name.
 
 The session (files, scores, learned names) autosaves in the browser.
 
