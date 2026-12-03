@@ -489,11 +489,24 @@ function openPad(st: Student) {
   const resume = !!S.pad?.paused;
   S.pad = { classId: c.id, examCol: S.examCol, student: st, text: '', paused: resume };
   S.voiceTarget = null;
+  if (!usePad()) {
+    // computer: no pad — the score box gets the focus, type on the keyboard / numpad, Enter saves
+    selectStudent(st, true);
+    el.score.value = '';
+    updatePreview();
+    return;
+  }
   selectStudent(st, false);
   el.search.value = '';
   (document.activeElement as HTMLElement | null)?.blur?.(); // keys go to the pad, not to a text box
   renderPad();
   scrollToRow(st.row);
+}
+
+/** Phones and tablets get the on-screen pad; a computer types into the score box. */
+const coarseQuery = window.matchMedia('(pointer: coarse)');
+function usePad(): boolean {
+  return coarseQuery.matches || phoneQuery.matches;
 }
 
 function closePad(resume = true) {
@@ -561,8 +574,8 @@ async function padSubmit() {
 
 function renderPad(error = '') {
   const p = S.pad;
-  document.body.classList.toggle('pad-open', !!p);
-  if (!p) {
+  document.body.classList.toggle('pad-open', !!p && usePad());
+  if (!p || !usePad()) {
     el.pad.hidden = true;
     el.pad.innerHTML = '';
     return;
@@ -574,19 +587,21 @@ function renderPad(error = '') {
   const msg = error || (check && !check.ok ? check.error : '');
   const key = (k: string, label = k, cls = '') => `<button type="button" class="key ${cls}" data-key="${k}">${label}</button>`;
   el.pad.hidden = false;
+  const ok = !!p.text && !!check?.ok;
+  // docked like the phone's keyboard: digits left→right, quarters and ✓ on the side
   el.pad.innerHTML = `
     <div class="pad-head">
-      <div class="pad-name"><b>${esc(p.student.name)}</b>${old !== null ? ` <span class="muted mono">(الحالية ${fmt(old)})</span>` : ''}</div>
+      <div class="pad-name"><b>${esc(p.student.name)}</b>${old !== null ? ` <span class="muted mono">(${fmt(old)})</span>` : ''}</div>
+      <div class="pad-display mono ${msg ? 'bad' : ''}">${p.text ? esc(p.text) : '<span class="muted">—</span>'}<span class="pad-max muted">/20</span></div>
       <button type="button" class="btn ghost icon" data-key="close" title="إغلاق (Esc)">✕</button>
     </div>
-    <div class="pad-display mono ${msg ? 'bad' : ''}">${p.text ? esc(p.text) : '<span class="muted">—</span>'}<span class="pad-max muted">/20</span></div>
-    <div class="pad-msg ${msg ? 'err' : 'muted'}">${msg ? esc(msg) : p.paused ? '⏸ الاستماع متوقف أثناء الكتابة — يعود بعد التسجيل' : 'قل اسماً آخر لتغيير التلميذ، أو اكتب النقطة'}</div>
+    <div class="pad-msg ${msg ? 'err' : 'muted'}">${msg ? esc(msg) : p.paused ? '⏸ الاستماع متوقف أثناء الكتابة — يعود بعد ✓' : 'قل اسماً آخر لتغيير التلميذ، أو اكتب النقطة'}</div>
     <div class="pad-grid" dir="ltr">
-      ${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d)).join('')}
-      ${key('.', '.', 'alt')}${key('0')}${key('back', '⌫', 'alt')}
-      ${key('.25', '.25', 'frac')}${key('.5', '.5', 'frac')}${key('.75', '.75', 'frac')}
-    </div>
-    <button type="button" class="btn primary pad-ok" data-key="ok" ${p.text && check?.ok ? '' : 'disabled'}>✓ تسجيل ${p.text && check?.ok ? fmt(value) : ''}</button>`;
+      ${key('1')}${key('2')}${key('3')}${key('.25', '.25', 'frac')}${key('back', '⌫', 'alt')}
+      ${key('4')}${key('5')}${key('6')}${key('.5', '.5', 'frac')}<button type="button" class="key ok" data-key="ok" ${ok ? '' : 'disabled'} title="تسجيل ${ok ? fmt(value) : ''}">✓</button>
+      ${key('7')}${key('8')}${key('9')}${key('.75', '.75', 'frac')}
+      ${key('.', '.', 'alt')}${key('0', '0', 'zero')}${key('clear', 'C', 'alt')}
+    </div>`;
 }
 
 /** «عاود», ↻, or the watchdog: drop the current phrase and listen afresh. */
@@ -1454,7 +1469,19 @@ el.candidates.addEventListener('mousedown', (e) => {
 });
 el.search.addEventListener('blur', () => setTimeout(() => ((S.candidates = []), renderCandidates()), 150));
 
-el.score.addEventListener('input', updatePreview);
+el.score.addEventListener('input', () => {
+  if (S.pad) pausePadListening(); // typing the score: stop listening until it's saved
+  updatePreview();
+});
+el.score.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.pad) {
+    e.preventDefault();
+    closePad();
+    el.score.value = '';
+    el.score.blur();
+    updatePreview();
+  }
+});
 el.entry.addEventListener('submit', async (e) => {
   e.preventDefault();
   const st = active()?.parsed.students.find((s) => s.row === S.selRow);
@@ -1472,7 +1499,11 @@ el.entry.addEventListener('submit', async (e) => {
   if (await commit(st, r.value)) {
     el.search.value = el.score.value = '';
     updatePreview();
-    el.search.focus();
+    if (S.pad) {
+      logHeard(`${st.name} → ${fmt(r.value)}`, 'ok', '⌨');
+      closePad(); // listen again for the next name
+      el.score.blur();
+    } else el.search.focus();
   }
 });
 
@@ -1545,6 +1576,11 @@ window.addEventListener(
   'keydown',
   (e) => {
     if (!S.pad || el.confirm.open || el.syncDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!usePad()) {
+      if (e.key.length === 1 && /[0-9٠-٩.,]/.test(e.key)) el.score.focus(); // the key lands in the score box
+      else if (e.key === 'Escape') closePad();
+      return;
+    }
     const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(e.key);
     const k = ar >= 0 ? String(ar) : e.key;
     let handled = true;

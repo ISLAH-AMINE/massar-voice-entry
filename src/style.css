@@ -244,41 +244,35 @@ tr.live td.active-col { outline: 2px dashed #0891b2; outline-offset: -2px; }
 .sync-dlg hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .small { font-size: 13px; }
 
-/* number pad: name by voice, score by hand */
+/* number pad (phones/tablets): docked at the bottom like the phone's own keyboard */
 .pad {
-  position: fixed; z-index: 15; bottom: 16px; inset-inline-start: 50%; transform: translateX(50%);
-  width: min(360px, calc(100vw - 20px)); background: var(--panel); border: 1px solid var(--line);
-  border-radius: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .22); padding: 12px;
-  display: grid; gap: 8px; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+  position: fixed; z-index: 15; inset-inline: 0; bottom: 0;
+  background: #e6e9ed; border-top: 1px solid #cfd4da;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  display: grid; gap: 6px; touch-action: manipulation; user-select: none; -webkit-user-select: none;
 }
-.pad-head { display: flex; align-items: center; gap: 8px; }
-.pad-name { flex: 1; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad-name .muted { font-size: 14px; }
+.pad-head { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+.pad-name { flex: 1; min-width: 0; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-name .muted { font-size: 13px; }
 .pad-display {
-  direction: ltr; text-align: center; font-size: 40px; font-weight: 700; line-height: 1.2;
-  padding: 6px; border: 2px solid var(--accent); border-radius: 12px; background: #f0fdfa;
+  direction: ltr; text-align: center; font-size: 26px; font-weight: 700; min-width: 110px;
+  padding: 2px 10px; border: 2px solid var(--accent); border-radius: 10px; background: #fff;
 }
-.pad-display.bad { border-color: var(--danger); background: #fef2f2; color: var(--danger); }
-.pad-max { font-size: 18px; font-weight: 400; margin-inline-start: 4px; }
-.pad-msg { font-size: 13px; text-align: center; min-height: 1.3em; }
-.pad-msg.err { color: var(--danger); }
-.pad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pad-display.bad { border-color: var(--danger); color: var(--danger); }
+.pad-max { font-size: 14px; font-weight: 400; margin-inline-start: 2px; }
+.pad-head .btn.icon { padding: 6px 10px; background: #fff; }
+.pad-msg { font-size: 12px; text-align: center; min-height: 1.2em; }
+.pad-msg.err { color: var(--danger); font-weight: 600; }
+.pad-grid { display: grid; grid-template-columns: repeat(3, 1fr) 0.9fr 1.1fr; grid-auto-rows: 52px; gap: 6px; }
 .key {
-  font: inherit; font-size: 24px; font-weight: 600; padding: 12px 0; border-radius: 12px;
-  border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer;
+  font: inherit; font-size: 24px; font-weight: 500; border-radius: 8px; border: 0;
+  background: #fff; color: var(--ink); box-shadow: 0 1px 0 rgba(0, 0, 0, .25); cursor: pointer;
 }
-.key:active { background: var(--accent-soft); }
-.key.alt { background: #eef0f3; }
-.key.frac { font-size: 18px; color: var(--accent); background: var(--panel); border-color: var(--accent); padding: 8px 0; }
-.pad-ok { font-size: 20px; padding: 14px; border-radius: 12px; }
-.pad-ok:disabled { opacity: .45; }
-@media (max-width: 640px) {
-  .pad { bottom: calc(8px + env(safe-area-inset-bottom)); border-radius: 18px; }
-  .key { padding: 13px 0; }
-  body.pad-open .btn.mic { display: none; }
-  body.pad-open main { padding-bottom: 480px; } /* the selected row can scroll above the pad */
-}
-@media (min-width: 641px) {
-  .key { padding: 8px 0; font-size: 20px; }
-  .pad-display { font-size: 32px; }
-}
+.key:active { background: #cfd4da; }
+.key.alt { background: #d4d8de; }
+.key.frac { font-size: 18px; color: var(--accent); font-weight: 600; }
+.key.zero { grid-column: span 2; }
+.key.ok { grid-row: span 3; background: var(--accent); color: #fff; font-size: 30px; }
+.key.ok:disabled { opacity: .45; }
+body.pad-open .btn.mic { display: none; }
+body.pad-open main { padding-bottom: 330px; } /* rows can scroll above the pad */
