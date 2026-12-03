@@ -55,8 +55,8 @@ pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
 ### 🔢 Name by voice, score by hand (default)
 1. Tap 🎤 and say only the name (or «رقم 5»).
 2. **Phone / tablet:** a number pad docked at the bottom (like the phone keyboard) opens for that student.
-   **Computer:** no pad — the score box is focused; type on the keyboard / numpad and press Enter.
-   Said the wrong name? Just say the right one before typing — it switches.
+   **Computer:** no pad — the student's cell in the table becomes an input with the cursor in it; type on the keyboard / numpad and press Enter.
+   It opens as soon as the name is recognised, while you are still speaking. Said the wrong name? Say the right one before typing — it switches.
 3. Type the score (on the phone pad, `.25 / .5 / .75` keys add quarters).
    **The first key stops listening**, so nothing said around you can change the student while you type.
 4. **✓** (phone) or **Enter** (computer) writes it — replacing an existing score still asks — and listening

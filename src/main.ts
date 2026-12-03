@@ -355,7 +355,8 @@ function applyVoiceEntry(st: Student, ex: Extracted | null, matchScore = 1) {
   if (S.typeScore) {
     // «name by voice, score by hand»: whatever else was heard, just open the number pad
     flushPending();
-    logHeard(`${st.name} — اكتب النقطة`, 'ok');
+    if (S.pad?.text) return logHeard(`تجاهلت «${st.name}» — أكمل كتابة النقطة`, 'muted');
+    if (S.pad?.student.row !== st.row) logHeard(`${st.name} — اكتب النقطة`, 'ok');
     return openPad(st);
   }
   if (!ex) {
@@ -483,15 +484,20 @@ async function correctLastVoice(delta: number) {
 
 // ---------- number pad: the name comes by voice, the score is typed ----------
 /** Open the pad for a student (replaces an open one). Listening goes on until the first key. */
-function openPad(st: Student) {
+function openPad(st: Student, initial = '') {
   const c = active();
   if (!c) return;
-  const resume = !!S.pad?.paused;
-  S.pad = { classId: c.id, examCol: S.examCol, student: st, text: '', paused: resume };
+  const p0 = S.pad;
+  // already typing a score: a name heard now (late final result, people nearby) changes nothing
+  if (p0 && p0.text && !initial) return;
+  if (p0 && p0.student.row === st.row && p0.classId === c.id && p0.examCol === S.examCol && !initial) return; // same student
+  S.pad = { classId: c.id, examCol: S.examCol, student: st, text: initial, paused: !!p0?.paused };
   S.voiceTarget = null;
+  if (initial) pausePadListening();
   if (!usePad()) {
-    // computer: no pad — the score box gets the focus, type on the keyboard / numpad, Enter saves
-    selectStudent(st, true);
+    // computer: no pad — the student's cell in the table becomes the input (keyboard / numpad, Enter saves)
+    selectStudent(st, false);
+    el.search.value = '';
     el.score.value = '';
     updatePreview();
     return;
@@ -514,6 +520,7 @@ function closePad(resume = true) {
   if (!p) return;
   S.pad = null;
   renderPad();
+  if (!usePad()) renderTable(); // the cell goes back to showing the score
   if (p.paused && resume && recognizer && !S.ptt) {
     void recognizer.start(); // listen again for the next name
     renderMic(true);
@@ -567,9 +574,12 @@ async function padSubmit() {
     render();
   }
   if (await commit(p.student, value)) {
-    logHeard(`${p.student.name} → ${fmt(value)}`, 'ok', '🔢');
+    logHeard(`${p.student.name} → ${fmt(value)}`, 'ok', usePad() ? '🔢' : '⌨');
     closePad();
-  } else renderPad(); // overwrite refused: keep the pad open
+  } else {
+    renderPad(); // overwrite refused: keep typing
+    if (!usePad()) renderTable();
+  }
 }
 
 function renderPad(error = '') {
@@ -702,6 +712,11 @@ function liveHighlight(text: string) {
   const r = interpretOne(text, nameIndex(c));
   const st = r.kind === 'entry' || r.kind === 'student' ? r.student : null;
   if (!st || st.row === liveRow) return;
+  // «name by voice» mode: a sure name opens the score entry right away, before the phrase ends
+  if (S.typeScore && (r.kind === 'entry' || r.kind === 'student') && r.matchScore >= SURE_MATCH && !S.pick && !S.pending && !S.teach && !chatterReason(text, 0)) {
+    liveRow = st.row;
+    return openPad(st);
+  }
   el.tbody.querySelector('tr.live')?.classList.remove('live');
   liveRow = st.row;
   el.tbody.querySelector(`tr[data-row="${st.row}"]`)?.classList.add('live');
@@ -1229,12 +1244,18 @@ function renderTable() {
     '<tr><th class="idx">#</th><th class="name">الاسم</th>' +
     exams.map((e) => `<th class="${e.col === S.examCol ? 'active-col' : 'other-col'}" style="text-align:center">${esc(e.label)}</th>`).join('') +
     '</tr>';
+  // computer + «name by voice»: the found student's cell is where the score is typed
+  const p = S.pad && !usePad() && S.pad.classId === c.id ? S.pad : null;
   el.tbody.innerHTML = c.parsed.students
     .map((st, i) => {
       const tds = exams
         .map((e) => {
           const ref = e.col + st.row;
           const cls = ['score', 'mono', e.col === S.examCol ? 'active-col' : 'other-col', ref in c.edits ? 'edited' : ''].join(' ');
+          if (p && p.student.row === st.row && p.examCol === e.col) {
+            const old = current(c, st, e.col);
+            return `<td class="${cls} editing"><input id="cellInput" inputmode="decimal" autocomplete="off" dir="ltr" value="${esc(p.text)}" placeholder="${old !== null ? fmt(old) : '—'}" /></td>`;
+          }
           return `<td class="${cls}">${fmt(current(c, st, e.col))}</td>`;
         })
         .join('');
@@ -1243,6 +1264,20 @@ function renderTable() {
       return `<tr data-row="${st.row}" class="${rowCls}" ${pickNo ? `data-pickno="${pickNo}"` : ''}><td class="idx">${pickNo ? `<span class="pickno">${pickNo}</span>` : i + 1}</td><td class="name">${esc(st.name)}</td>${tds}</tr>`;
     })
     .join('');
+  const input = el.tbody.querySelector<HTMLInputElement>('#cellInput');
+  if (input) {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+}
+
+/** Digits typed in the cell (Arabic digits and «,» accepted). */
+function cellText(raw: string): string {
+  return raw
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[,٫]/g, '.')
+    .replace(/[^0-9.]/g, '')
+    .replace(/(\..*)\./g, '$1');
 }
 
 function renderCandidates() {
@@ -1392,7 +1427,28 @@ el.missing.addEventListener('click', (e) => {
   }
 });
 
+// computer: typing the score in the student's cell
+el.tbody.addEventListener('input', (e) => {
+  const input = e.target as HTMLInputElement;
+  if (input.id !== 'cellInput' || !S.pad) return;
+  const t = cellText(input.value);
+  if (t !== input.value) input.value = t;
+  S.pad.text = t;
+  pausePadListening(); // first key: stop listening until it's saved
+});
+el.tbody.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).id !== 'cellInput' || !S.pad) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void padSubmit();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closePad();
+  }
+});
+
 el.tbody.addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).id === 'cellInput') return; // clicking inside the cell being typed
   const tr = (e.target as HTMLElement).closest<HTMLElement>('tr[data-row]');
   const st = active()?.parsed.students.find((s) => s.row === +tr?.dataset.row!);
   if (!st) return;
@@ -1575,9 +1631,21 @@ el.pad.addEventListener('click', (e) => {
 window.addEventListener(
   'keydown',
   (e) => {
-    if (!S.pad || el.confirm.open || el.syncDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el.confirm.open || el.syncDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const digitKey = e.key.length === 1 && /[0-9٠-٩.,]/.test(e.key);
+    if (!S.pad) {
+      // typed a digit while the name is still being heard: open that student's cell with the digit in it
+      const c = active();
+      const st = liveRow != null ? c?.parsed.students.find((s) => s.row === liveRow) : undefined;
+      if (S.typeScore && digitKey && st && !S.pick && !S.teach) {
+        e.preventDefault();
+        openPad(st, cellText(e.key));
+      }
+      return;
+    }
     if (!usePad()) {
-      if (e.key.length === 1 && /[0-9٠-٩.,]/.test(e.key)) el.score.focus(); // the key lands in the score box
+      const input = el.tbody.querySelector<HTMLInputElement>('#cellInput');
+      if (digitKey && input) input.focus(); // the key lands in the cell
       else if (e.key === 'Escape') closePad();
       return;
     }
