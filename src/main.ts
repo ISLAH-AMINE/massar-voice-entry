@@ -56,6 +56,7 @@ const S = {
   lastVoice: null as { classId: string; examCol: string; student: Student; value: number; at: number } | null, // for «ونص» corrections
   lastHandled: null as { text: string; at: number } | null, // de-duplicates stable-partial vs final
   ptt: readPref('ptt') === '1', // push-to-talk mode
+  showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
   pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean } | null,
   pending: null as Pending | null, // voice entry waiting for auto-commit / confirmation
@@ -79,6 +80,7 @@ const el = {
   progressBar: $('progressBar'),
   progressText: $('progressText'),
   missingToggle: $<HTMLButtonElement>('missingToggle'),
+  doneToggle: $<HTMLButtonElement>('doneToggle'),
   missing: $('missing'),
   entry: $<HTMLFormElement>('entry'),
   search: $<HTMLInputElement>('search'),
@@ -111,6 +113,11 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function current(c: ClassState, st: Student, col: string): number | null {
   const ref = col + st.row;
   return ref in c.edits ? c.edits[ref] : st.scores[col];
+}
+
+/** Already has a score in the selected exam → hidden and closed to voice (unless «إظهار الكل»). */
+function isDone(c: ClassState, st: Student): boolean {
+  return !S.showAll && current(c, st, S.examCol) !== null;
 }
 
 // ---------- per-device preferences (localStorage may be unavailable) ----------
@@ -352,6 +359,12 @@ function renderPending() {
 
 /** Student (and maybe score) resolved from speech. `matchScore` < SURE_MATCH → ask before writing. */
 function applyVoiceEntry(st: Student, ex: Extracted | null, matchScore = 1) {
+  const cDone = active();
+  if (cDone && isDone(cDone, st) && !(S.pad && S.pad.student.row === st.row)) {
+    // never fall back to another student: say so and leave everything as it is
+    logHeard(`${st.name} عنده نقطة (${fmt(current(cDone, st, S.examCol))}) — «إظهار الكل» للتعديل`, 'warn');
+    return toast(`${st.name}: عنده نقطة — اضغط «إظهار الكل» لتعديلها`, true);
+  }
   if (S.typeScore) {
     // «name by voice, score by hand»: whatever else was heard, just open the number pad
     flushPending();
@@ -445,10 +458,17 @@ function handleUtterance(alternatives: string[], confidence = 0) {
       }
       return applyVoiceEntry(st, r.ex, S.voiceTargetScore);
     }
-    case 'pick':
+    case 'pick': {
       flushPending();
-      openPick(r.options, r.more, r.ex, true, r.nameText);
+      const open = r.options.filter((st) => !isDone(c, st));
+      if (!open.length) {
+        logHeard(`${r.options.map((st) => st.name).join(' / ')}: عندهم نقط — «إظهار الكل» للتعديل`, 'warn');
+        return toast('كل هؤلاء عندهم نقط — اضغط «إظهار الكل» لتعديلها', true);
+      }
+      if (open.length === 1 && !r.more) return applyVoiceEntry(open[0], r.ex, SURE_MATCH); // the twin still to do
+      openPick(open, r.more, r.ex, true, r.nameText);
       return logHeard(`أسماء متقاربة — اختر`, 'warn');
+    }
     case 'unknown':
       // only something that looked like an entry (it had a score) asks to be taught;
       // other unknown words are usually people talking nearby → just log them
@@ -711,7 +731,7 @@ function liveHighlight(text: string) {
   if (!c || !text.trim()) return;
   const r = interpretOne(text, nameIndex(c));
   const st = r.kind === 'entry' || r.kind === 'student' ? r.student : null;
-  if (!st || st.row === liveRow) return;
+  if (!st || st.row === liveRow || isDone(c, st)) return;
   // «name by voice» mode: a sure name opens the score entry right away, before the phrase ends
   if (S.typeScore && (r.kind === 'entry' || r.kind === 'student') && r.matchScore >= SURE_MATCH && !S.pick && !S.pending && !S.teach && !chatterReason(text, 0)) {
     liveRow = st.row;
@@ -1234,6 +1254,12 @@ function renderProgress() {
   el.missingToggle.disabled = !miss.length;
   el.missing.hidden = !S.showMissing || !miss.length;
   el.missing.innerHTML = miss.map((st) => `<button data-row="${st.row}">${esc(st.name)}</button>`).join('');
+  el.doneToggle.hidden = !done;
+  el.doneToggle.classList.toggle('active', S.showAll);
+  el.doneToggle.textContent = S.showAll ? `🙈 إخفاء المُدخلين (${done})` : `👁 إظهار الكل (${done} مُدخل)`;
+  el.doneToggle.title = S.showAll
+    ? 'إخفاء التلاميذ الذين عندهم نقطة — ولا يمكن مناداتهم بالصوت'
+    : 'التلاميذ الذين عندهم نقطة مخفيون ولا يمكن مناداتهم بالصوت (لتجنب الخطأ). اضغط لرؤيتهم وتعديلهم';
 }
 
 function renderTable() {
@@ -1246,8 +1272,10 @@ function renderTable() {
     '</tr>';
   // computer + «name by voice»: the found student's cell is where the score is typed
   const p = S.pad && !usePad() && S.pad.classId === c.id ? S.pad : null;
-  el.tbody.innerHTML = c.parsed.students
-    .map((st, i) => {
+  const rows = c.parsed.students.map((st, i) => ({ st, i })).filter(({ st }) => !isDone(c, st) || st.row === p?.student.row);
+  el.tbody.innerHTML = rows.length
+    ? rows
+    .map(({ st, i }) => {
       const tds = exams
         .map((e) => {
           const ref = e.col + st.row;
@@ -1263,7 +1291,8 @@ function renderTable() {
       const rowCls = st.row === S.selRow ? 'hl' : pickNo ? 'opt' : '';
       return `<tr data-row="${st.row}" class="${rowCls}" ${pickNo ? `data-pickno="${pickNo}"` : ''}><td class="idx">${pickNo ? `<span class="pickno">${pickNo}</span>` : i + 1}</td><td class="name">${esc(st.name)}</td>${tds}</tr>`;
     })
-    .join('');
+    .join('')
+    : `<tr class="all-done"><td colspan="${2 + exams.length}">✓ كل التلاميذ عندهم نقطة في هذا الفرض — «إظهار الكل» لرؤيتهم أو تعديلهم</td></tr>`;
   const input = el.tbody.querySelector<HTMLInputElement>('#cellInput');
   if (input) {
     input.focus({ preventScroll: true });
@@ -1413,6 +1442,11 @@ el.examPicker.addEventListener('click', (e) => {
   render();
 });
 
+el.doneToggle.addEventListener('click', () => {
+  S.showAll = !S.showAll;
+  render();
+  toast(S.showAll ? '👁 كل التلاميذ ظاهرون — ويمكن مناداتهم بالصوت' : '🙈 المُدخلون مخفيون');
+});
 el.missingToggle.addEventListener('click', () => {
   S.showMissing = !S.showMissing;
   renderProgress();

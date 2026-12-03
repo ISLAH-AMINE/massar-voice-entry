@@ -63,6 +63,10 @@ pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
    starts again for the next name. Esc / ✕ cancels.
 - Tapping a student in the list does the same. An unknown spoken name asks you to tap the right student once.
 - Tap 🔢 to switch back to saying name + score by voice.
+- **Done students are hidden.** A student who already has a score in the selected exam disappears from the
+  list and can't be called by voice: saying their name shows «عنده نقطة» instead of falling back to a
+  similar name. With twins, «بوزيدي» alone goes to the one still without a score. «رقم 5» keeps the original
+  numbers. **👁 إظهار الكل** shows everyone again (and lets voice reach them to change a score).
 
 ### Saying / typing an entry
 | Example | Meaning |
