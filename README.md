@@ -52,6 +52,15 @@ Uses a free Firebase project (Realtime Database + anonymous sign-in).
 Dev: `npx firebase-tools emulators:start --only database,auth --project demo-massar` (with a `firebase.json`
 pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
 
+### 🔢 Name by voice, score by hand (default)
+1. Tap 🎤 and say only the name (or «رقم 5»).
+2. A number pad opens for that student. Said the wrong name? Just say the right one — the pad switches.
+3. Type the score (`.25 / .5 / .75` buttons for quarters; on a computer the number keys, `,` and Enter work too).
+   **The first key stops listening**, so nothing said around you can change the student while you type.
+4. **✓ تسجيل** writes it (replacing an existing score still asks) and listening starts again for the next name.
+- Tapping a student in the list also opens the pad. An unknown spoken name asks you to tap the right student once.
+- Tap 🔢 to switch back to saying name + score by voice.
+
 ### Saying / typing an entry
 | Example | Meaning |
 |---|---|

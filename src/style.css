@@ -243,3 +243,42 @@ tr.live td.active-col { outline: 2px dashed #0891b2; outline-offset: -2px; }
 .sync-dlg .row input { flex: 1; min-width: 0; font-size: 13px; padding: 8px; }
 .sync-dlg hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .small { font-size: 13px; }
+
+/* number pad: name by voice, score by hand */
+.pad {
+  position: fixed; z-index: 15; bottom: 16px; inset-inline-start: 50%; transform: translateX(50%);
+  width: min(360px, calc(100vw - 20px)); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .22); padding: 12px;
+  display: grid; gap: 8px; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.pad-head { display: flex; align-items: center; gap: 8px; }
+.pad-name { flex: 1; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-name .muted { font-size: 14px; }
+.pad-display {
+  direction: ltr; text-align: center; font-size: 40px; font-weight: 700; line-height: 1.2;
+  padding: 6px; border: 2px solid var(--accent); border-radius: 12px; background: #f0fdfa;
+}
+.pad-display.bad { border-color: var(--danger); background: #fef2f2; color: var(--danger); }
+.pad-max { font-size: 18px; font-weight: 400; margin-inline-start: 4px; }
+.pad-msg { font-size: 13px; text-align: center; min-height: 1.3em; }
+.pad-msg.err { color: var(--danger); }
+.pad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.key {
+  font: inherit; font-size: 24px; font-weight: 600; padding: 12px 0; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer;
+}
+.key:active { background: var(--accent-soft); }
+.key.alt { background: #eef0f3; }
+.key.frac { font-size: 18px; color: var(--accent); background: var(--panel); border-color: var(--accent); padding: 8px 0; }
+.pad-ok { font-size: 20px; padding: 14px; border-radius: 12px; }
+.pad-ok:disabled { opacity: .45; }
+@media (max-width: 640px) {
+  .pad { bottom: calc(8px + env(safe-area-inset-bottom)); border-radius: 18px; }
+  .key { padding: 13px 0; }
+  body.pad-open .btn.mic { display: none; }
+  body.pad-open main { padding-bottom: 480px; } /* the selected row can scroll above the pad */
+}
+@media (min-width: 641px) {
+  .key { padding: 8px 0; font-size: 20px; }
+  .pad-display { font-size: 32px; }
+}

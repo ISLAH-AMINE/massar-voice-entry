@@ -56,6 +56,8 @@ const S = {
   lastVoice: null as { classId: string; examCol: string; student: Student; value: number; at: number } | null, // for «ونص» corrections
   lastHandled: null as { text: string; at: number } | null, // de-duplicates stable-partial vs final
   ptt: readPref('ptt') === '1', // push-to-talk mode
+  typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
+  pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean } | null,
   pending: null as Pending | null, // voice entry waiting for auto-commit / confirmation
   heard: [] as { text: string; outcome: string; cls: string }[], // recent utterances (newest first)
 };
@@ -86,6 +88,8 @@ const el = {
   pick: $('pick'),
   pending: $('pending'),
   teach: $('teach'),
+  pad: $('pad'),
+  typeBtn: $<HTMLButtonElement>('typeBtn'),
   micBtn: $<HTMLButtonElement>('micBtn'),
   pttBtn: $<HTMLButtonElement>('pttBtn'),
   restartBtn: $<HTMLButtonElement>('restartBtn'),
@@ -348,6 +352,12 @@ function renderPending() {
 
 /** Student (and maybe score) resolved from speech. `matchScore` < SURE_MATCH → ask before writing. */
 function applyVoiceEntry(st: Student, ex: Extracted | null, matchScore = 1) {
+  if (S.typeScore) {
+    // «name by voice, score by hand»: whatever else was heard, just open the number pad
+    flushPending();
+    logHeard(`${st.name} — اكتب النقطة`, 'ok');
+    return openPad(st);
+  }
   if (!ex) {
     S.voiceTarget = st;
     S.voiceTargetScore = matchScore;
@@ -425,6 +435,7 @@ function handleUtterance(alternatives: string[], confidence = 0) {
       flushPending();
       return applyVoiceEntry(r.student, null, r.matchScore);
     case 'scoreOnly': {
+      if (S.typeScore) return logHeard(S.pad ? 'اكتب النقطة بلوحة الأرقام' : 'قل اسم التلميذ', 'muted');
       // "خمسطاش" right after a name, or to answer an open picker later
       const st = S.voiceTarget;
       if (S.pick || !st) {
@@ -443,6 +454,11 @@ function handleUtterance(alternatives: string[], confidence = 0) {
       if (r.nameText && r.ex) {
         logHeard(r.reason, 'err');
         return openTeach(r.nameText, r.ex);
+      }
+      // name-only mode: a short unknown phrase is probably a misheard name → tap the student once
+      if (S.typeScore && r.nameText && r.nameText.split(/\s+/).length <= 4) {
+        logHeard(r.reason, 'err');
+        return openTeach(r.nameText, null);
       }
       return logHeard(r.reason, 'muted');
   }
@@ -465,10 +481,119 @@ async function correctLastVoice(delta: number) {
   }
 }
 
+// ---------- number pad: the name comes by voice, the score is typed ----------
+/** Open the pad for a student (replaces an open one). Listening goes on until the first key. */
+function openPad(st: Student) {
+  const c = active();
+  if (!c) return;
+  const resume = !!S.pad?.paused;
+  S.pad = { classId: c.id, examCol: S.examCol, student: st, text: '', paused: resume };
+  S.voiceTarget = null;
+  selectStudent(st, false);
+  el.search.value = '';
+  (document.activeElement as HTMLElement | null)?.blur?.(); // keys go to the pad, not to a text box
+  renderPad();
+  scrollToRow(st.row);
+}
+
+function closePad(resume = true) {
+  const p = S.pad;
+  if (!p) return;
+  S.pad = null;
+  renderPad();
+  if (p.paused && resume && recognizer && !S.ptt) {
+    void recognizer.start(); // listen again for the next name
+    renderMic(true);
+  }
+}
+
+/** First key pressed: stop listening so nothing said around you can change the student now. */
+function pausePadListening() {
+  const p = S.pad;
+  if (!p || p.paused) return;
+  if (recognizer?.listening && !S.ptt) {
+    stabilizer.reset();
+    recognizer.stop();
+    p.paused = true;
+  }
+}
+
+function padKey(k: string) {
+  const p = S.pad;
+  if (!p) return;
+  pausePadListening();
+  let t = p.text;
+  if (k === 'back') t = t.slice(0, -1);
+  else if (k === 'clear') t = '';
+  else if (k === '.') {
+    if (!t.includes('.')) t = (t || '0') + '.';
+  } else if (/^\.\d+$/.test(k)) {
+    t = (t.split('.')[0] || '0') + k; // «.25 / .5 / .75» buttons set the decimals
+  } else if (/^\d$/.test(k)) {
+    const [int, dec] = t.split('.');
+    if (dec !== undefined ? dec.length < 2 : int.length < 2) t = t === '0' ? k : t + k;
+  }
+  p.text = t;
+  renderPad();
+}
+
+async function padSubmit() {
+  const p = S.pad;
+  if (!p) return;
+  if (!p.text) return toast('اكتب النقطة', true);
+  const value = Number(p.text);
+  const check = checkScore(value);
+  if (!check.ok) {
+    toast(check.error, true);
+    return renderPad(check.error);
+  }
+  // write where the pad was opened, even if the tab/exam changed meanwhile
+  if (S.activeId !== p.classId || S.examCol !== p.examCol) {
+    S.activeId = p.classId;
+    S.examCol = p.examCol;
+    render();
+  }
+  if (await commit(p.student, value)) {
+    logHeard(`${p.student.name} → ${fmt(value)}`, 'ok', '🔢');
+    closePad();
+  } else renderPad(); // overwrite refused: keep the pad open
+}
+
+function renderPad(error = '') {
+  const p = S.pad;
+  document.body.classList.toggle('pad-open', !!p);
+  if (!p) {
+    el.pad.hidden = true;
+    el.pad.innerHTML = '';
+    return;
+  }
+  const c = S.classes.find((x) => x.id === p.classId);
+  const old = c ? current(c, p.student, p.examCol) : null;
+  const value = p.text ? Number(p.text) : null;
+  const check = value === null || p.text.endsWith('.') ? null : checkScore(value);
+  const msg = error || (check && !check.ok ? check.error : '');
+  const key = (k: string, label = k, cls = '') => `<button type="button" class="key ${cls}" data-key="${k}">${label}</button>`;
+  el.pad.hidden = false;
+  el.pad.innerHTML = `
+    <div class="pad-head">
+      <div class="pad-name"><b>${esc(p.student.name)}</b>${old !== null ? ` <span class="muted mono">(الحالية ${fmt(old)})</span>` : ''}</div>
+      <button type="button" class="btn ghost icon" data-key="close" title="إغلاق (Esc)">✕</button>
+    </div>
+    <div class="pad-display mono ${msg ? 'bad' : ''}">${p.text ? esc(p.text) : '<span class="muted">—</span>'}<span class="pad-max muted">/20</span></div>
+    <div class="pad-msg ${msg ? 'err' : 'muted'}">${msg ? esc(msg) : p.paused ? '⏸ الاستماع متوقف أثناء الكتابة — يعود بعد التسجيل' : 'قل اسماً آخر لتغيير التلميذ، أو اكتب النقطة'}</div>
+    <div class="pad-grid" dir="ltr">
+      ${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => key(d)).join('')}
+      ${key('.', '.', 'alt')}${key('0')}${key('back', '⌫', 'alt')}
+      ${key('.25', '.25', 'frac')}${key('.5', '.5', 'frac')}${key('.75', '.75', 'frac')}
+    </div>
+    <button type="button" class="btn primary pad-ok" data-key="ok" ${p.text && check?.ok ? '' : 'disabled'}>✓ تسجيل ${p.text && check?.ok ? fmt(value) : ''}</button>`;
+}
+
 /** «عاود», ↻, or the watchdog: drop the current phrase and listen afresh. */
 function restartListening(msg: string) {
   stabilizer.reset();
   if (S.pending) cancelPending('عاود');
+  closePad(false);
   closePick();
   closeTeach();
   el.interim.textContent = '';
@@ -533,6 +658,7 @@ function runCommand(cmd: Command) {
       if (!exam) return done('هذا الفرض غير موجود', 'err');
       flushPending();
       closePick();
+      closePad();
       S.examCol = exam.col;
       S.voiceTarget = null;
       save();
@@ -581,6 +707,7 @@ function isCompleteEntry(text: string): boolean {
   const c = active();
   if (!c || chatterReason(text, 0)) return false;
   const r = interpretOne(text, nameIndex(c));
+  if (S.typeScore) return (r.kind === 'student' || r.kind === 'entry') && r.matchScore >= SURE_MATCH; // a sure name is enough
   return r.kind === 'entry' && r.ex.score.ok && r.matchScore >= SURE_MATCH;
 }
 const stabilizer = new Stabilizer(isCompleteEntry, 1000);
@@ -627,6 +754,10 @@ function renderMic(on = !!recognizer?.listening) {
   el.micBtn.textContent = S.ptt ? (on ? '● أتكلم…' : '✋ اضغط وتكلم') : on ? '■ إيقاف' : '🎤 استماع';
   el.micBtn.title = S.ptt ? 'اضغط مطولاً وتكلم (أو اضغط على المسافة)' : 'الاستماع المستمر (ar-MA)';
   el.pttBtn.classList.toggle('active', S.ptt);
+  el.typeBtn.classList.toggle('active', S.typeScore);
+  el.typeBtn.title = S.typeScore
+    ? 'مفعّل: قل الاسم فقط، ثم اكتب النقطة بلوحة الأرقام — انقر لقول النقطة بالصوت'
+    : 'قل الاسم بالصوت واكتب النقطة بلوحة الأرقام';
   el.pttBtn.title = S.ptt ? 'وضع الضغط للتحدث مفعّل — انقر للعودة إلى الاستماع المستمر' : 'وضع الضغط للتحدث (للأماكن الصاخبة)';
   el.voice.hidden = !on && !S.heard.length && !S.ptt;
 }
@@ -634,6 +765,7 @@ function renderMic(on = !!recognizer?.listening) {
 function toggleMic() {
   const r = ensureRecognizer();
   if (!r) return;
+  if (S.pad) S.pad.paused = false; // the user decides now
   if (r.listening) r.stop();
   else {
     void r.start();
@@ -1121,7 +1253,8 @@ function scrollToRow(row: number) {
     if (!tr || !controls) return;
     const ctrlBottom = Math.max(0, controls.getBoundingClientRect().bottom); // phones: controls scroll away
     const r = tr.getBoundingClientRect();
-    const visibleMid = ctrlBottom + (window.innerHeight - ctrlBottom) / 2;
+    const bottom = el.pad.hidden ? window.innerHeight : el.pad.getBoundingClientRect().top; // keep the row above the number pad
+    const visibleMid = ctrlBottom + (bottom - ctrlBottom) / 2;
     window.scrollTo({ top: window.scrollY + r.top + r.height / 2 - visibleMid, behavior: 'auto' }); // instant: smooth scrolling felt slow
   });
 }
@@ -1210,6 +1343,7 @@ el.tabs.addEventListener('click', (e) => {
   if (close) return void closeClass(close.dataset.close!);
   const tab = t.closest<HTMLElement>('[data-id]');
   if (tab) {
+    closePad();
     S.activeId = tab.dataset.id!;
     S.selRow = null;
     S.pick = null;
@@ -1223,6 +1357,7 @@ el.tabs.addEventListener('click', (e) => {
 el.examPicker.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-col]');
   if (!b) return;
+  closePad();
   S.examCol = b.dataset.col!;
   save();
   render();
@@ -1235,6 +1370,7 @@ el.missingToggle.addEventListener('click', () => {
 el.missing.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-row]');
   const st = active()?.parsed.students.find((s) => s.row === +b?.dataset.row!);
+  if (st && S.typeScore) return openPad(st);
   if (st) {
     S.voiceTarget = st;
     selectStudent(st);
@@ -1246,6 +1382,7 @@ el.tbody.addEventListener('click', (e) => {
   const st = active()?.parsed.students.find((s) => s.row === +tr?.dataset.row!);
   if (!st) return;
   if (S.teach) return finishTeach(st); // "this is who I meant"
+  if (S.typeScore) return openPad(st);
   S.voiceTarget = st;
   selectStudent(st);
 });
@@ -1395,6 +1532,43 @@ window.addEventListener(
   true,
 );
 el.exportBtn.addEventListener('click', exportActive);
+
+// number pad
+el.pad.addEventListener('click', (e) => {
+  const k = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key;
+  if (!k) return;
+  if (k === 'close') return closePad();
+  if (k === 'ok') return void padSubmit();
+  padKey(k);
+});
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!S.pad || el.confirm.open || el.syncDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(e.key);
+    const k = ar >= 0 ? String(ar) : e.key;
+    let handled = true;
+    if (/^\d$/.test(k)) padKey(k);
+    else if (k === '.' || k === ',' || k === '٫') padKey('.');
+    else if (k === 'Backspace') padKey('back');
+    else if (k === 'Delete') padKey('clear');
+    else if (k === 'Enter') void padSubmit();
+    else if (k === 'Escape') closePad();
+    else handled = false;
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  },
+  true,
+);
+el.typeBtn.addEventListener('click', () => {
+  S.typeScore = !S.typeScore;
+  writePref('typeScore', S.typeScore ? '1' : '0');
+  closePad();
+  renderMic();
+  toast(S.typeScore ? '🔢 قل الاسم، ثم اكتب النقطة بلوحة الأرقام' : '🗣 قل الاسم والنقطة بالصوت');
+});
 
 el.pick.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pick]');
