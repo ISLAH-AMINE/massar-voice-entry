@@ -16,6 +16,8 @@ npm test         # unit + file-integrity tests (needs the .xlsx files in test/fi
 - **Chrome / Edge on a computer:** open the files with **+ ملفات** (or drag them onto the page) and allow
   editing when asked. **💾 حفظ في الملف** then overwrites the original file — same folder, same name.
   The app remembers the file after a reload (Chrome may ask to allow editing again: click 💾 once).
+- **💾 حفظ الكل** (shown when 2+ classes are open) saves every class with unsaved scores at once, each into
+  its own original file (or a downloaded copy where that isn't possible), then shows one summary.
 - If the file changed on disk since you opened it (e.g. a new Massar export), the app asks before overwriting.
 - If the file is open in Excel, saving fails with a message: close it in Excel and save again.
 - **Phones, Firefox, Safari** can't write to files: the button becomes **⬇ تنزيل نسخة** and downloads a copy

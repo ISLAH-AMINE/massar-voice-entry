@@ -77,6 +77,7 @@ const el = {
   examPicker: $('examPicker'),
   undoBtn: $<HTMLButtonElement>('undoBtn'),
   exportBtn: $<HTMLButtonElement>('exportBtn'),
+  saveAllBtn: $<HTMLButtonElement>('saveAllBtn'),
   progressBar: $('progressBar'),
   progressText: $('progressText'),
   missingToggle: $<HTMLButtonElement>('missingToggle'),
@@ -850,29 +851,26 @@ function setPtt(on: boolean) {
 /** True when «save» will overwrite the original file on disk. */
 const savesInPlace = (c: ClassState) => !!c.handle && canWriteFiles();
 
-async function exportActive() {
-  const c = active();
-  if (!c) return;
+type SaveResult =
+  | { kind: 'file'; n: number }
+  | { kind: 'download'; n: number }
+  | { kind: 'failed'; msg: string }
+  | { kind: 'skipped'; msg: string };
+
+/** Save one class: into its original file when possible, else download a copy. Doesn't render or toast. */
+async function saveClass(c: ClassState): Promise<SaveResult> {
   const edits = new Map(Object.entries(c.edits));
   let out: Uint8Array;
   try {
     out = await exportMassar(c.bytes, edits);
   } catch (e: any) {
-    return toast('فشل التصدير: ' + (e.message ?? e), true);
+    return { kind: 'failed', msg: 'فشل التصدير: ' + (e.message ?? e) };
   }
-  if (savesInPlace(c)) return saveInPlace(c, out, edits.size);
-  downloadCopy(c, out, edits.size);
-}
-
-/** Overwrite the original .xlsx (same folder, same name). */
-async function saveInPlace(c: ClassState, out: Uint8Array, nEdits: number) {
+  if (!savesInPlace(c)) return downloadCopy(c, out, edits.size);
   const h = c.handle!;
   const access = await ensureWritable(h);
-  if (access === 'needs-click') return toast('انقر على زر «💾 حفظ» مرة للسماح بتعديل الملف', true);
-  if (access === 'denied') {
-    toast('لم يُسمح بتعديل الملف الأصلي — نزّلت نسخة بدلاً منه', true);
-    return downloadCopy(c, out, nEdits);
-  }
+  if (access === 'needs-click') return { kind: 'failed', msg: 'انقر على زر الحفظ مرة أخرى للسماح بتعديل الملف' };
+  if (access === 'denied') return downloadCopy(c, out, edits.size); // not allowed to edit the original
   try {
     // changed outside the app since we opened / last saved it? (new Massar export, Excel…)
     const onDisk = await readHandle(h);
@@ -880,21 +878,19 @@ async function saveInPlace(c: ClassState, out: Uint8Array, nEdits: number) {
       const ok = await ask(
         `الملف <b>${esc(c.fileName)}</b> تغيّر على القرص منذ فتحه هنا (ربما من Massar أو Excel).<br>استبداله بالنقط المُدخلة هنا؟`,
       );
-      if (!ok) return toast('لم يُحفظ. افتح الملف من جديد لترى نسخته الحالية.');
+      if (!ok) return { kind: 'skipped', msg: 'لم يُحفظ (تغيّر على القرص) — افتحه من جديد لترى نسخته الحالية' };
     }
     await writeHandle(h, out);
   } catch (e: any) {
-    return toast(writeErrorMessage(e), true);
+    return { kind: 'failed', msg: writeErrorMessage(e) };
   }
   c.lastSaved = out;
   c.dirty = false;
-  save();
-  render();
-  toast(`💾 حُفظ في الملف الأصلي ${c.fileName} (${nEdits} تعديل)`);
+  return { kind: 'file', n: edits.size };
 }
 
 /** No handle (phone, Firefox, or opened the old way): download a copy with the same name. */
-function downloadCopy(c: ClassState, out: Uint8Array, nEdits: number) {
+function downloadCopy(c: ClassState, out: Uint8Array, nEdits: number): SaveResult {
   const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -902,9 +898,50 @@ function downloadCopy(c: ClassState, out: Uint8Array, nEdits: number) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   c.dirty = false;
+  return { kind: 'download', n: nEdits };
+}
+
+/** 💾 / «سجل»: the class on screen. */
+async function exportActive() {
+  const c = active();
+  if (!c) return;
+  const r = await saveClass(c);
   save();
   render();
-  toast(`⬇ نُزّلت نسخة ${c.fileName} (${nEdits} تعديل)`);
+  if (r.kind === 'file') toast(`💾 حُفظ في الملف الأصلي ${c.fileName} (${r.n} تعديل)`);
+  else if (r.kind === 'download') toast(`⬇ نُزّلت نسخة ${c.fileName} (${r.n} تعديل)`);
+  else toast(r.msg, r.kind === 'failed');
+}
+
+/** 💾 حفظ الكل: every class with unsaved scores, each into its own file (or a downloaded copy). */
+async function saveAll() {
+  const todo = S.classes.filter((c) => c.dirty);
+  if (!todo.length) return toast('لا توجد تعديلات غير محفوظة');
+  el.saveAllBtn.disabled = true;
+  const done: string[] = [];
+  const downloaded: string[] = [];
+  const problems: string[] = [];
+  try {
+    // ask for edit permission on every file first, while the click still counts (one prompt per file)
+    for (const c of todo) if (savesInPlace(c)) await ensureWritable(c.handle!).catch(() => undefined);
+    for (const c of todo) {
+      const name = c.parsed.className || c.fileName;
+      const r = await saveClass(c);
+      if (r.kind === 'file') done.push(name);
+      else if (r.kind === 'download') downloaded.push(name);
+      else problems.push(`${name}: ${r.msg}`);
+    }
+  } finally {
+    el.saveAllBtn.disabled = false;
+    save();
+    render();
+  }
+  const parts = [
+    done.length ? `💾 حُفظ ${done.length}: ${done.join('، ')}` : '',
+    downloaded.length ? `⬇ نُزّلت ${downloaded.length}: ${downloaded.join('، ')}` : '',
+    problems.length ? `✗ ${problems.join(' · ')}` : '',
+  ].filter(Boolean);
+  toast(parts.join(' — '), problems.length > 0);
 }
 
 // ---------- phone ⇄ computer: session file ----------
@@ -1218,6 +1255,12 @@ function render() {
     .map((e) => `<button data-col="${e.col}" class="${e.col === S.examCol ? 'active' : ''}" title="${esc(e.label)}"><span class="long">${esc(e.label)}</span><span class="short">${esc(shortExamLabel(e.label))}</span></button>`)
     .join('');
   el.undoBtn.disabled = S.undo.length === 0;
+  const unsaved = S.classes.filter((x) => x.dirty).length;
+  el.saveAllBtn.hidden = S.classes.length < 2;
+  el.saveAllBtn.textContent = `${canWriteFiles() ? '💾' : '⬇'} حفظ الكل${unsaved ? ` (${unsaved})` : ''}`;
+  el.saveAllBtn.title = unsaved
+    ? `يحفظ ${unsaved} قسم فيه تعديلات، كل واحد في ملفه الأصلي`
+    : 'كل الأقسام محفوظة';
   el.exportBtn.textContent = savesInPlace(c) ? '💾 حفظ في الملف' : '⬇ تنزيل نسخة';
   el.exportBtn.title = savesInPlace(c)
     ? `يكتب النقط في الملف الأصلي ${c.fileName} (نفس المجلد ونفس الاسم)`
@@ -1653,6 +1696,7 @@ window.addEventListener(
   true,
 );
 el.exportBtn.addEventListener('click', exportActive);
+el.saveAllBtn.addEventListener('click', () => void saveAll());
 
 // number pad
 el.pad.addEventListener('click', (e) => {
