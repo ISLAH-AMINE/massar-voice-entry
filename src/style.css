@@ -141,6 +141,10 @@ tr.opt td.idx { color: #b45309; font-weight: 700; }
 .btn.mic.on ~ * .dotrec, body:has(.btn.mic.on) .dotrec { background: #dc2626; }
 .heard-log { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; display: grid; gap: 2px; }
 .heard-log li.ok { color: var(--accent); }
+.voice-debug-row { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; }
+.voice-debug-row .btn { padding: 2px 6px; opacity: .6; }
+#debugBtn.active { opacity: 1; }
+.voice-debug { flex: 1; margin: 0; font: 11px/1.4 ui-monospace, Consolas, monospace; color: var(--muted); white-space: pre-wrap; word-break: break-all; text-align: left; max-height: 9.8em; overflow: auto; }
 .heard-log li.err { color: var(--danger); }
 .heard-log li.warn { color: #b45309; }
 .heard-log li.muted { color: var(--muted); }

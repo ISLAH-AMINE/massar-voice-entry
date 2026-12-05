@@ -56,6 +56,10 @@
           <div class="transcript"><span class="dotrec"></span><span id="lastHeard" class="last"></span><span id="interim" class="interim"></span></div>
           <ol id="heardLog" class="heard-log"></ol>
           <div class="voice-hint muted small">🔢 مفعّل: قل الاسم (أو «رقم 5») ثم اكتب النقطة · غير مفعّل: «الاسم + النقطة» بالصوت<br>أوامر: عاود · واخا · لا · واحد/جوج/تلاتة (للاختيار) · رجع · شكون بقا · فرض تاني/تالت · الأنشطة · حبس · سجل</div>
+          <div class="voice-debug-row">
+            <button id="debugBtn" class="btn ghost small" type="button" title="تشخيص: إظهار أحداث وأخطاء محرك الصوت كما هي">🐞</button>
+            <pre id="voiceDebug" class="voice-debug" dir="ltr" hidden></pre>
+          </div>
         </div>
 
         <form id="entry" class="entry" autocomplete="off">

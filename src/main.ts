@@ -56,6 +56,7 @@ const S = {
   lastVoice: null as { classId: string; examCol: string; student: Student; value: number; at: number } | null, // for «ونص» corrections
   lastHandled: null as { text: string; at: number } | null, // de-duplicates stable-partial vs final
   ptt: readPref('ptt') === '1', // push-to-talk mode
+  voiceDebug: readPref('voiceDebug') === '1' || /[?&]debug\b/.test(location.search), // 🐞 raw engine events on screen
   showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
   pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean } | null,
@@ -96,6 +97,8 @@ const el = {
   micBtn: $<HTMLButtonElement>('micBtn'),
   pttBtn: $<HTMLButtonElement>('pttBtn'),
   restartBtn: $<HTMLButtonElement>('restartBtn'),
+  debugBtn: $<HTMLButtonElement>('debugBtn'),
+  voiceDebug: $('voiceDebug'),
   voice: $('voice'),
   interim: $('interim'),
   lastHeard: $('lastHeard'),
@@ -792,12 +795,29 @@ function ensureRecognizer(): Recognizer | null {
   recognizer = new Recognizer('ar-MA');
   recognizer.onInterim = onInterim;
   recognizer.onFinal = (res: FinalResult) => handleUtterance(res.alternatives, res.confidence);
+  recognizer.onDebug = voiceDebugLine;
+  voiceDebugLine(recognizer.mobile ? 'mode: mobile — engine opens the mic, restart +250ms' : 'mode: desktop — noise-suppressed mic track');
   recognizer.onStuck = () => logHeard('↻ أعدت الاستماع (ضجيج)', 'muted', el.interim.textContent || '');
   recognizer.onState = (state, msg) => {
     renderMic(state === 'listening' || (state === 'error' && recognizer!.listening));
     if (msg) toast(msg, true);
   };
   return recognizer;
+}
+
+// 🐞 debug line: raw Web Speech events (start / end / error codes) — to see what a phone reports
+const debugLines: string[] = [];
+function voiceDebugLine(line: string) {
+  const t = new Date().toTimeString().slice(0, 8);
+  debugLines.push(`${t} ${line}`);
+  if (debugLines.length > 7) debugLines.shift();
+  renderVoiceDebug();
+}
+function renderVoiceDebug() {
+  el.debugBtn.classList.toggle('active', S.voiceDebug);
+  el.voiceDebug.hidden = !S.voiceDebug;
+  el.voiceDebug.textContent = debugLines.length ? debugLines.join('\n') :'(no voice events yet — tap 🎤)';
+  el.voiceDebug.scrollTop = el.voiceDebug.scrollHeight;
 }
 
 function renderMic(on = !!recognizer?.listening) {
@@ -1675,6 +1695,12 @@ window.addEventListener('keyup', (e) => {
   }
 });
 el.pttBtn.addEventListener('click', () => setPtt(!S.ptt));
+el.debugBtn.addEventListener('click', () => {
+  S.voiceDebug = !S.voiceDebug;
+  writePref('voiceDebug', S.voiceDebug ? '1' : '0');
+  renderVoiceDebug();
+});
+renderVoiceDebug();
 el.restartBtn.addEventListener('click', () => restartListening('↻ من جديد'));
 el.pending.addEventListener('click', (e) => {
   const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
