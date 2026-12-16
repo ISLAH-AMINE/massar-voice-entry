@@ -77,7 +77,7 @@ or synced class, and updated after every entry.
   (`31/38 · 82%`; red < 50 %, orange 50–99 %, green ✓ at 100 %) and the class average of the selected exam.
   Least complete classes come first. Tap a card for its details.
 - **Class details:** exam tabs; progress and the list of students without a score (tap one → straight to
-  entering their score); average, median, highest, lowest, pass rate (≥ 10) and absents; the score
+  entering their score); completion and success rate (≥ 10) side by side; average, median, highest, lowest and absents; the score
   distribution (0–5 … 16–20); top 5 and students under 10; the class average from فرض 1 → 2 → 3; a sortable
   table of every student's scores and average (red < 10, green ≥ 14, empty cells hatched).
 - The phone's back button goes back inside the dashboard.

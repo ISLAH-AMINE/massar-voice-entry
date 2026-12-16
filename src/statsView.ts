@@ -7,7 +7,7 @@
  *   data-stats-missing="<row>" enter this student's score
  *   data-stats-sort="<key>"   sort the student table
  */
-import { BANDS, PASS_MARK, level, pctLabel, studentAverage, type ClassSummary, type Entry } from './stats';
+import { BANDS, PASS_MARK, level, pctLabel, studentAverage, type ClassSummary, type Entry, type ExamStats } from './stats';
 
 export interface ViewExam {
   col: string;
@@ -88,7 +88,9 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
   const cards = sorted
     .map((c) => {
       const cur = c.exams.find((e) => e.col === (sortCol ?? currentCol)) ?? c.exams[0];
-      const avg = cur ? c.summary.exams[cur.col]?.average ?? null : null;
+      const cs = cur ? c.summary.exams[cur.col] : undefined;
+      const avg = cs?.average ?? null;
+      const pass = cs?.passRate ?? null;
       const bars = c.exams
         .map((e) => {
           const s = c.summary.exams[e.col];
@@ -103,7 +105,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
           <span class="st-go" aria-hidden="true">‹</span>
         </div>
         ${bars}
-        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b></div>
+        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b> · النجاح: <b>${pass == null ? '—' : num(Math.round(pass) + '%')}</b></div>
       </button>`;
     })
     .join('');
@@ -124,16 +126,25 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
 }
 
 // ---------- screen 2: class details ----------
+/** Success rate (≥ 10) among the students who have a score: neutral colour, it's a result, not a to-do. */
+function successRate(s: ExamStats): string {
+  const passN = s.passRate == null ? 0 : Math.round((s.passRate * s.scored) / 100);
+  const p = s.passRate == null ? null : Math.round(s.passRate);
+  return `<div class="st-rate success">
+    <div class="st-big"><b>${p == null ? '—' : num(p + '%')}</b><span>نسبة النجاح (≥ ${PASS_MARK})</span></div>
+    <div class="st-track big" role="progressbar" aria-label="نسبة النجاح" aria-valuenow="${p ?? 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${s.passRate ?? 0}%"></span></div>
+    <p class="st-sub">${s.scored ? `${num(`${passN}/${s.scored}`)} ناجح · ${num(s.scored - passN)} أقل من ${PASS_MARK}` : 'لا توجد نقط بعد'}</p>
+  </div>`;
+}
+
 function tiles(c: ViewClass, col: string): string {
   const s = c.summary.exams[col];
   const tile = (label: string, value: string, extra = '') => `<div class="st-tile"><b>${value}</b><span>${label}</span>${extra}</div>`;
-  const passN = s.passRate == null ? null : Math.round((s.passRate * s.scored) / 100);
   return `<div class="st-tiles">
     ${tile('المعدل', num(f2(s.average)))}
     ${tile('الوسيط', num(f2(s.median)))}
     ${tile('أعلى نقطة', num(f2(s.max)))}
     ${tile('أدنى نقطة', num(f2(s.min)))}
-    ${tile(`نسبة النجاح (≥ ${PASS_MARK})`, s.passRate == null ? '—' : num(Math.round(s.passRate) + '%'), passN == null ? '' : `<small>${num(`${passN}/${s.scored}`)}</small>`)}
     ${tile('الغياب', num(s.absent))}
   </div>`;
 }
@@ -271,9 +282,14 @@ export function detailsHtml(c: ViewClass, col: string, sort: TableSort): string 
       .join('')}</nav>
 
     <section class="st-card st-progress ${lv}">
-      <div class="st-big"><b>${lv === 'full' ? '✓ ' : ''}${num(pctLabel(s.pct) + '%')}</b><span>نسبة التقدم · ${esc(exam.label)}</span></div>
-      <div class="st-track big" role="progressbar" aria-valuenow="${pctLabel(s.pct)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${s.pct}%"></span></div>
-      <p class="st-sub">${num(`${s.done}/${s.total}`)} مُدخل${s.absent ? ` (منهم ${num(s.absent)} غائب)` : ''} · ${missing.length ? `بقي ${num(missing.length)}` : 'الكل مُدخل ✓'}</p>
+      <div class="st-rates">
+        <div class="st-rate">
+          <div class="st-big"><b>${lv === 'full' ? '✓ ' : ''}${num(pctLabel(s.pct) + '%')}</b><span>نسبة التقدم</span></div>
+          <div class="st-track big" role="progressbar" aria-label="نسبة التقدم" aria-valuenow="${pctLabel(s.pct)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${s.pct}%"></span></div>
+          <p class="st-sub">${num(`${s.done}/${s.total}`)} مُدخل${s.absent ? ` (منهم ${num(s.absent)} غائب)` : ''} · ${missing.length ? `بقي ${num(missing.length)}` : 'الكل مُدخل ✓'}</p>
+        </div>
+        ${successRate(s)}
+      </div>
       ${
         missing.length
           ? `<h3>بدون نقطة — اضغط لإدخال نقطته</h3><div class="st-missing">${missing

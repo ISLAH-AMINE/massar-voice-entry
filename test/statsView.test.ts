@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classSummary } from '../src/stats';
-import { orderClasses, type ViewClass } from '../src/statsView';
+import { detailsHtml, orderClasses, type ViewClass } from '../src/statsView';
 
 const exams = ['G', 'I', 'K', 'M'].map((col, i) => ({ col, label: col, short: 'f' + (i + 1), isFard: col !== 'M' }));
 /** A class of 10 students where `filled[col]` students have a score. */
@@ -35,5 +35,24 @@ describe('orderClasses', () => {
     const list = [A, B, C, D];
     orderClasses(list, 'name');
     expect(names(list)).toEqual(['3APIC-2', '1APIC-2', '2APIC-1', '10APIC-1']);
+  });
+});
+
+describe('details: success rate next to the completion rate', () => {
+  it('shows the share of scored students with ≥ 10, and how many are under 10', () => {
+    const c = cls('X', { G: 4 }); // 4 scored, all 12
+    c.students[0].entries.G = { value: 8 };
+    c.students[1].entries.G = { value: 9.75 };
+    c.summary = classSummary({ students: c.students, exams, entry: (s, col) => s.entries[col] });
+    const html = detailsHtml(c, 'G', { key: 'num', dir: 1 });
+    const rates = html.slice(html.indexOf('st-rates'), html.indexOf('st-missing'));
+    expect(rates).toContain('نسبة التقدم');
+    expect(rates).toContain('نسبة النجاح');
+    expect(rates).toMatch(/>50%</);
+    expect(rates).toMatch(/2\/4<\/bdi> ناجح · <bdi class="num">2<\/bdi> أقل من 10/);
+  });
+  it('no scores yet: a dash, not 0 %', () => {
+    const html = detailsHtml(cls('Y', {}), 'G', { key: 'num', dir: 1 });
+    expect(html).toContain('لا توجد نقط بعد');
   });
 });

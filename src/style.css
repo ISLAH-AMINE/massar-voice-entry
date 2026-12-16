@@ -463,3 +463,17 @@ tr.all-done td { text-align: center; padding: 28px 12px; color: var(--accent); f
 .st-order-opts button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .st-bar.key .st-bar-label { color: var(--ink); font-weight: 700; }
 .st-bar.key .st-track { height: 12px; }
+/* class details: completion rate | success rate, side by side */
+.st-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.st-rate { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.st-rate .st-big b { font-size: 34px; }
+.st-rate .st-big span { font-size: 13px; }
+.st-rate.success { border-inline-start: 1px solid var(--line); padding-inline-start: 14px; }
+.st-progress .st-rate.success .st-track > span { background: var(--accent); }
+.st-progress .st-rate.success .st-big b { color: var(--accent); }
+.st-tiles .st-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+@media (min-width: 641px) {
+  .st-tiles { grid-template-columns: repeat(5, 1fr); }
+  .st-tiles .st-tile:last-child:nth-child(odd) { grid-column: auto; }
+  .st-rate .st-big b { font-size: 40px; }
+}
