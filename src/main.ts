@@ -11,6 +11,8 @@ import { checkScore } from './score/validate';
 import { parseStudentRef } from './match/studentRef';
 import { matchCommand, endsWithRestart, COMMAND_WORDS, type Command } from './voice/commands';
 import qrcode from 'qrcode-generator';
+import { classSummary, globalSummary, type Entry } from './stats';
+import { overviewHtml, detailsHtml, type ViewClass, type TableSort } from './statsView';
 import { SyncEngine, type SyncHost } from './sync/engine';
 import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
 import { firebaseConfig } from './sync/config';
@@ -56,6 +58,8 @@ const S = {
   lastVoice: null as { classId: string; examCol: string; student: Student; value: number; at: number } | null, // for «ونص» corrections
   lastHandled: null as { text: string; at: number } | null, // de-duplicates stable-partial vs final
   ptt: readPref('ptt') === '1', // push-to-talk mode
+  /** «الإحصائيات» screen: null = closed; classId null = overview, else that class's details */
+  stats: null as { classId: string | null; col: string; sort: TableSort } | null,
   voiceDebug: readPref('voiceDebug') === '1' || /[?&]debug\b/.test(location.search), // 🐞 raw engine events on screen
   showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
@@ -70,6 +74,8 @@ const el = {
   fileInput: $<HTMLInputElement>('fileInput'),
   openBtn: $('openBtn'),
   syncBtn: $<HTMLButtonElement>('syncBtn'),
+  statsBtn: $<HTMLButtonElement>('statsBtn'),
+  stats: $('stats'),
   syncDlg: $<HTMLDialogElement>('syncDlg'),
   syncBody: $('syncBody'),
   drop: $('drop'),
@@ -1265,9 +1271,14 @@ phoneQuery.addEventListener?.('change', applyPhoneTexts);
 applyPhoneTexts();
 function render() {
   const c = active();
-  el.drop.hidden = !!c;
-  el.workspace.hidden = !c;
+  if (S.stats && !S.classes.length) S.stats = null;
+  el.statsBtn.hidden = !S.classes.length;
+  el.statsBtn.classList.toggle('active', !!S.stats);
+  el.stats.hidden = !S.stats;
+  el.drop.hidden = !!c || !!S.stats;
+  el.workspace.hidden = !c || !!S.stats;
   renderTabs();
+  if (S.stats) return renderStats();
   if (!c) return;
   if (!c.parsed.exams.some((e) => e.col === S.examCol)) S.examCol = c.parsed.exams[0].col;
   el.meta.innerHTML = `<b>${esc(c.parsed.className)}</b> · ${esc(c.parsed.subject)} · ${c.parsed.students.length} تلميذ`;
@@ -1290,6 +1301,128 @@ function render() {
   renderPick();
   updatePreview();
 }
+
+// ---------- «الإحصائيات» dashboard (read-only; computed live from every open / synced class) ----------
+/** Absences aren't read from or written to Massar files yet: every entry is "not absent". */
+function viewClass(c: ClassState): ViewClass {
+  const exams = c.parsed.exams.map((e) => ({ col: e.col, label: e.label, short: shortExamLabel(e.label), isFard: /فرض/.test(e.label) }));
+  const students = c.parsed.students.map((st, i) => ({
+    row: st.row,
+    num: i + 1,
+    name: st.name,
+    entries: Object.fromEntries(exams.map((e) => [e.col, { value: current(c, st, e.col), absent: false } as Entry])),
+  }));
+  const summary = classSummary({ students, exams, entry: (s, col) => s.entries[col] });
+  return { id: c.id, name: c.parsed.className || c.fileName, subject: c.parsed.subject, exams, students, summary };
+}
+
+function renderStats() {
+  const st = S.stats!;
+  const views = S.classes.map(viewClass);
+  const cls = st.classId ? views.find((v) => v.id === st.classId) : undefined;
+  if (st.classId && !cls) st.classId = null; // class closed meanwhile
+  if (cls && !cls.exams.some((e) => e.col === st.col)) st.col = cls.exams[0].col;
+  const keepScroll = el.stats.querySelector('.st-table-wrap')?.scrollLeft;
+  el.stats.innerHTML = cls
+    ? detailsHtml(cls, st.col, st.sort)
+    : overviewHtml(views, globalSummary(views.map((v) => v.summary)), S.examCol);
+  const wrap = el.stats.querySelector('.st-table-wrap');
+  if (wrap && keepScroll != null) wrap.scrollLeft = keepScroll;
+}
+
+// The phone's back button goes back inside the dashboard: overview = 1 history entry, class details = 2.
+// Entries are tagged with this page load's id: after a reload on the dashboard, its old entries mean nothing.
+let statsDepth = 0;
+let afterStatsClose: (() => void) | null = null;
+const navId = Math.random().toString(36).slice(2);
+if ((history.state as { stats?: number } | null)?.stats) history.replaceState(null, '');
+function openStats(classId: string | null = null) {
+  closePad(false);
+  if (recognizer?.listening) recognizer.stop(); // the dashboard is read-only
+  if (!S.stats) {
+    S.stats = { classId: null, col: S.examCol, sort: { key: 'num', dir: 1 } };
+    history.pushState({ stats: 1, navId }, '');
+    statsDepth = 1;
+  }
+  if (classId && S.stats.classId !== classId) {
+    S.stats.classId = classId;
+    S.stats.col = S.classes.find((c) => c.id === classId)?.parsed.exams.some((e) => e.col === S.examCol) ? S.examCol : S.stats.col;
+    if (statsDepth === 1) {
+      history.pushState({ stats: 2, navId }, '');
+      statsDepth = 2;
+    }
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+/** Leave the dashboard (rewinding its history entries), then run `then`. */
+function leaveStats(then?: () => void) {
+  if (!S.stats) return then?.();
+  afterStatsClose = then ?? null;
+  if (statsDepth > 0) history.go(-statsDepth);
+  else finishLeaveStats();
+}
+function finishLeaveStats() {
+  S.stats = null;
+  statsDepth = 0;
+  render();
+  const f = afterStatsClose;
+  afterStatsClose = null;
+  if (f) f();
+  else window.scrollTo(0, 0);
+}
+window.addEventListener('popstate', (e) => {
+  if (!S.stats) return;
+  const s = e.state as { stats?: number; navId?: string } | null;
+  const level = s?.navId === navId ? s.stats ?? 0 : 0;
+  if (level >= 2) return; // forward again into a class: keep what is shown
+  if (level === 1) {
+    statsDepth = 1;
+    S.stats.classId = null; // back from a class → overview
+    render();
+    window.scrollTo(0, 0);
+  } else finishLeaveStats();
+});
+
+/** Missing student tapped: go to entry for this student and exam. */
+function enterFromStats(classId: string, col: string, row: number) {
+  leaveStats(() => {
+    const c = S.classes.find((x) => x.id === classId);
+    const st = c?.parsed.students.find((s) => s.row === row);
+    if (!c || !st) return;
+    closePad(false);
+    S.activeId = c.id;
+    S.examCol = col;
+    S.selRow = null;
+    S.pick = null;
+    S.voiceTarget = null;
+    el.search.value = el.score.value = '';
+    save();
+    render();
+    if (S.typeScore) openPad(st);
+    else selectStudent(st);
+  });
+}
+
+el.statsBtn.addEventListener('click', () => (S.stats ? leaveStats() : openStats()));
+el.stats.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort]');
+  if (!t || !S.stats) return;
+  const d = t.dataset;
+  if (d.statsClass) return openStats(d.statsClass);
+  if (d.statsBack !== undefined) return history.back();
+  if (d.statsExam) {
+    S.stats.col = d.statsExam;
+    return renderStats();
+  }
+  if (d.statsMissing && S.stats.classId) return enterFromStats(S.stats.classId, S.stats.col, +d.statsMissing);
+  if (d.statsSort) {
+    const s = S.stats.sort;
+    // numbers: highest first on the first tap; # and name: A→Z first
+    S.stats.sort = s.key === d.statsSort ? { key: s.key, dir: (s.dir === 1 ? -1 : 1) as 1 | -1 } : { key: d.statsSort, dir: d.statsSort === 'num' || d.statsSort === 'name' ? 1 : -1 };
+    renderStats();
+  }
+});
 
 function renderTabs() {
   el.tabs.innerHTML = S.classes
@@ -1484,6 +1617,11 @@ el.tabs.addEventListener('click', (e) => {
   const close = t.closest<HTMLElement>('[data-close]');
   if (close) return void closeClass(close.dataset.close!);
   const tab = t.closest<HTMLElement>('[data-id]');
+  if (tab && S.stats) return void leaveStats(() => {
+    S.activeId = tab.dataset.id!;
+    save();
+    render();
+  });
   if (tab) {
     closePad();
     S.activeId = tab.dataset.id!;
@@ -1683,7 +1821,7 @@ el.micBtn.addEventListener('contextmenu', (e) => S.ptt && e.preventDefault()); /
 // push-to-talk on a keyboard: hold Space (when not typing)
 const typingTarget = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
 window.addEventListener('keydown', (e) => {
-  if (S.ptt && e.code === 'Space' && !e.repeat && !typingTarget(e.target) && !el.confirm.open) {
+  if (S.ptt && !S.stats && e.code === 'Space' && !e.repeat && !typingTarget(e.target) && !el.confirm.open) {
     e.preventDefault();
     holdStart();
   }
@@ -1918,7 +2056,8 @@ function renderSync() {
         : s === 'error'
           ? ['🔴 المزامنة', 'خطأ في المزامنة: ' + syncDetail]
           : ['⏳ ربط…', 'جارٍ الاتصال…'];
-  el.syncBtn.textContent = label;
+  const [icon, ...words] = label.split(' ');
+  el.syncBtn.innerHTML = `${icon}<span class="xs-hide"> ${esc(words.join(' '))}</span>`; // very narrow phones: icon only
   el.syncBtn.title = title;
   if (el.syncDlg.open) renderSyncDialog();
 }

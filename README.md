@@ -70,6 +70,20 @@ pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
   similar name. With twins, «بوزيدي» alone goes to the one still without a score. «رقم 5» keeps the original
   numbers. **👁 إظهار الكل** shows everyone again (and lets voice reach them to change a score).
 
+### 📊 الإحصائيات (statistics)
+Tap **📊 الإحصائيات** in the header (shown once a class is open). Read-only, computed live from every open
+or synced class, and updated after every entry.
+- **Overview:** one ring for all entries (classes × 4 columns), then one card per class with a bar per exam
+  (`31/38 · 82%`; red < 50 %, orange 50–99 %, green ✓ at 100 %) and the class average of the selected exam.
+  Least complete classes come first. Tap a card for its details.
+- **Class details:** exam tabs; progress and the list of students without a score (tap one → straight to
+  entering their score); average, median, highest, lowest, pass rate (≥ 10) and absents; the score
+  distribution (0–5 … 16–20); top 5 and students under 10; the class average from فرض 1 → 2 → 3; a sortable
+  table of every student's scores and average (red < 10, green ≥ 14, empty cells hatched).
+- The phone's back button goes back inside the dashboard.
+- "Done" = a score or an absence; absents are left out of averages. The app doesn't read or mark absences
+  in Massar files yet, so the absents tile shows 0 for now.
+
 ### Saying / typing an entry
 | Example | Meaning |
 |---|---|

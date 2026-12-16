@@ -15,10 +15,11 @@
       <h1>إدخال النقط</h1>
       <nav id="tabs" class="tabs"></nav>
       <label id="openBtn" class="btn ghost" title="فتح ملفات Massar">
-        + ملفات
+        +<span class="xs-hide"> ملفات</span>
         <input id="fileInput" type="file" accept=".xlsx,.json,application/json" multiple hidden />
       </label>
-      <button id="syncBtn" class="btn ghost" title="ربط الهاتف والحاسوب (مزامنة فورية)">🔗 ربط</button>
+      <button id="statsBtn" class="btn ghost" title="الإحصائيات: تقدم الإدخال ونتائج كل قسم" hidden>📊 الإحصائيات</button>
+      <button id="syncBtn" class="btn ghost" title="ربط الهاتف والحاسوب (مزامنة فورية)">🔗<span class="xs-hide"> ربط</span></button>
     </header>
 
     <main id="app">
@@ -28,6 +29,8 @@
         <p class="phone-only">اضغط «+ ملفات» لفتح ملفات Massar (‎.xlsx‎)</p>
         <p class="muted small">بدأت على جهاز آخر؟ اضغط هناك «🔗 ربط» وامسح الرمز بكاميرا هذا الجهاز</p>
       </section>
+
+      <section id="stats" class="stats" hidden></section>
 
       <section id="workspace" hidden>
         <div class="controls">

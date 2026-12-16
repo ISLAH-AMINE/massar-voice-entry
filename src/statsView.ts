@@ -1,0 +1,283 @@
+/**
+ * «الإحصائيات» dashboard: HTML for the overview and the class details.
+ * Pure string builders (no state, no events): main.ts wires the clicks through data-* attributes:
+ *   data-stats-class="<id>"   open a class
+ *   data-stats-back           back to the overview
+ *   data-stats-exam="<col>"   pick the exam
+ *   data-stats-missing="<row>" enter this student's score
+ *   data-stats-sort="<key>"   sort the student table
+ */
+import { BANDS, PASS_MARK, level, pctLabel, studentAverage, type ClassSummary, type Entry } from './stats';
+
+export interface ViewExam {
+  col: string;
+  label: string; // «الفرض الأول»
+  short: string; // «فرض 1»
+  isFard: boolean; // a test (not the activities column): part of the progression line
+}
+export interface ViewStudent {
+  row: number;
+  num: number; // position in the list (1-based, as in the app)
+  name: string;
+  entries: Record<string, Entry>;
+}
+export interface ViewClass {
+  id: string;
+  name: string;
+  subject: string;
+  exams: ViewExam[];
+  students: ViewStudent[];
+  summary: ClassSummary;
+}
+export interface TableSort {
+  key: string; // 'num' | 'name' | 'avg' | exam col
+  dir: 1 | -1;
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const f2 = (v: number | null) => (v == null ? '—' : v.toFixed(2));
+const num = (s: string | number) => `<bdi class="num">${s}</bdi>`; // Western digits, isolated from the RTL text
+
+/** One labelled progress bar: colour + % + ✓ (never colour alone). */
+function bar(label: string, done: number, total: number, pct: number, title = ''): string {
+  const lv = level(pct);
+  const p = pctLabel(pct);
+  return `<div class="st-bar ${lv}" title="${esc(title || label)}">
+    <span class="st-bar-label">${esc(label)}</span>
+    <span class="st-track" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(label)}"><span style="width:${pct}%"></span></span>
+    <span class="st-bar-count">${num(`${done}/${total}`)}</span>
+    <span class="st-bar-pct">${lv === 'full' ? '✓ ' : ''}${num(p + '%')}</span>
+  </div>`;
+}
+
+function ring(pct: number, done: number, expected: number): string {
+  const r = 52;
+  const len = 2 * Math.PI * r;
+  const lv = level(pct);
+  return `<div class="st-ring ${lv}">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle cx="60" cy="60" r="${r}" class="st-ring-bg"/>
+      <circle cx="60" cy="60" r="${r}" class="st-ring-fg" stroke-dasharray="${(len * pct) / 100} ${len}" transform="rotate(-90 60 60)"/>
+    </svg>
+    <div class="st-ring-text"><b>${lv === 'full' ? '✓ ' : ''}${num(pctLabel(pct) + '%')}</b><small>${num(`${done}/${expected}`)}</small></div>
+  </div>`;
+}
+
+// ---------- screen 1: overview ----------
+export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, currentCol: string): string {
+  if (!classes.length) return `<p class="st-empty">افتح ملفات Massar لرؤية الإحصائيات</p>`;
+  const sorted = [...classes].sort((a, b) => a.summary.pct - b.summary.pct || a.name.localeCompare(b.name, 'ar'));
+  const left = global.expected - global.done;
+  const cards = sorted
+    .map((c) => {
+      const cur = c.exams.find((e) => e.col === currentCol) ?? c.exams[0];
+      const avg = cur ? c.summary.exams[cur.col]?.average ?? null : null;
+      const bars = c.exams
+        .map((e) => {
+          const s = c.summary.exams[e.col];
+          return bar(e.short, s.done, s.total, s.pct, `${e.label}: ${s.done}/${s.total}`);
+        })
+        .join('');
+      return `<button class="st-card st-class" data-stats-class="${esc(c.id)}">
+        <div class="st-card-head">
+          <b class="st-class-name">${esc(c.name)}</b>
+          <span class="st-sub">${num(c.students.length)} تلميذ</span>
+          <span class="st-go" aria-hidden="true">‹</span>
+        </div>
+        ${bars}
+        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b></div>
+      </button>`;
+    })
+    .join('');
+  return `<div class="st-page">
+    <h2 class="st-title">الإحصائيات</h2>
+    <section class="st-card st-global">
+      ${ring(global.pct, global.done, global.expected)}
+      <div class="st-global-text">
+        <b>التقدم العام</b>
+        <span>${num(global.done)} من ${num(global.expected)} نقطة مُدخلة</span>
+        <span class="st-sub">${classes.length} أقسام × ${classes[0]?.exams.length ?? 4} أعمدة · ${left ? `بقيت ${num(left)}` : 'اكتمل كل شيء ✓'}</span>
+      </div>
+    </section>
+    <p class="st-hint">الأقل تقدماً أولاً — اضغط على قسم للتفاصيل</p>
+    <div class="st-grid">${cards}</div>
+  </div>`;
+}
+
+// ---------- screen 2: class details ----------
+function tiles(c: ViewClass, col: string): string {
+  const s = c.summary.exams[col];
+  const tile = (label: string, value: string, extra = '') => `<div class="st-tile"><b>${value}</b><span>${label}</span>${extra}</div>`;
+  const passN = s.passRate == null ? null : Math.round((s.passRate * s.scored) / 100);
+  return `<div class="st-tiles">
+    ${tile('المعدل', num(f2(s.average)))}
+    ${tile('الوسيط', num(f2(s.median)))}
+    ${tile('أعلى نقطة', num(f2(s.max)))}
+    ${tile('أدنى نقطة', num(f2(s.min)))}
+    ${tile(`نسبة النجاح (≥ ${PASS_MARK})`, s.passRate == null ? '—' : num(Math.round(s.passRate) + '%'), passN == null ? '' : `<small>${num(`${passN}/${s.scored}`)}</small>`)}
+    ${tile('الغياب', num(s.absent))}
+  </div>`;
+}
+
+function distribution(c: ViewClass, col: string): string {
+  const counts = c.summary.exams[col].bands;
+  const max = Math.max(1, ...counts);
+  const W = 330;
+  const H = 170;
+  const top = 22;
+  const base = 140;
+  const gap = 10;
+  const bw = (W - gap * (BANDS.length + 1)) / BANDS.length;
+  const bars = counts
+    .map((n, i) => {
+      const x = gap + i * (bw + gap);
+      const h = n ? Math.max(4, ((base - top) * n) / max) : 0;
+      const y = base - h;
+      const pass = BANDS[i].from >= PASS_MARK;
+      return `<g class="st-dbar ${pass ? 'pass' : 'fail'}">
+        <title>${BANDS[i].label}: ${n} تلميذ</title>
+        <rect class="hit" x="${x - gap / 2}" y="${top - 18}" width="${bw + gap}" height="${H - top + 18}"/>
+        ${n ? `<path d="M${x},${base} V${y + 4} q0,-4 4,-4 H${x + bw - 4} q4,0 4,4 V${base} Z"/>` : ''}
+        <text x="${x + bw / 2}" y="${y - 6}" class="v">${n}</text>
+        <text x="${x + bw / 2}" y="${base + 18}" class="l">${BANDS[i].label}</text>
+      </g>`;
+    })
+    .join('');
+  const passX = gap + 2 * (bw + gap) - gap / 2;
+  return `<svg class="st-dist" viewBox="0 0 ${W} ${H}" role="img" aria-label="توزيع النقط" dir="ltr">
+    <line x1="0" x2="${W}" y1="${base}" y2="${base}" class="axis"/>
+    <line x1="${passX}" x2="${passX}" y1="${top - 14}" y2="${base}" class="passline"/>
+    <text x="${passX + 4}" y="${top - 6}" class="passlabel">${PASS_MARK}</text>
+    ${bars}
+  </svg>`;
+}
+
+function progression(c: ViewClass): string {
+  const pts = c.exams
+    .filter((e) => e.isFard)
+    .map((e) => ({ e, avg: c.summary.exams[e.col].average }))
+    .filter((p): p is { e: ViewExam; avg: number } => p.avg != null);
+  if (!pts.length) return `<p class="st-sub">لا توجد نقط بعد</p>`;
+  const W = 330;
+  const H = 170;
+  const L = 34;
+  const R = 22;
+  const T = 24;
+  const B = 140;
+  const y = (v: number) => B - ((B - T) * v) / 20;
+  const x = (i: number) => (pts.length === 1 ? (L + W - R) / 2 : L + ((W - R - L) * i) / (pts.length - 1));
+  const grid = [0, 10, 20]
+    .map((g) => `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" class="${g === 10 ? 'passline' : 'grid'}"/><text x="${L - 6}" y="${y(g) + 4}" class="ytick">${g}</text>`)
+    .join('');
+  const line = pts.length > 1 ? `<polyline points="${pts.map((p, i) => `${x(i)},${y(p.avg)}`).join(' ')}" class="st-line"/>` : '';
+  const dots = pts
+    .map(
+      (p, i) => `<g><title>${esc(p.e.label)}: ${p.avg.toFixed(2)}</title>
+      <circle cx="${x(i)}" cy="${y(p.avg)}" r="14" class="hit"/>
+      <circle cx="${x(i)}" cy="${y(p.avg)}" r="5" class="st-dot"/>
+      <text x="${x(i)}" y="${y(p.avg) - 12}" class="v">${p.avg.toFixed(2)}</text>
+      <text x="${x(i)}" y="${B + 20}" class="l">${esc(p.e.short)}</text></g>`,
+    )
+    .join('');
+  const diff = pts.length > 1 ? pts[pts.length - 1].avg - pts[0].avg : null;
+  const trend =
+    diff == null
+      ? `<p class="st-sub">يظهر الخط عندما يكون لفرضين على الأقل نقط</p>`
+      : `<p class="st-trend ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '▲' : '▼'} ${num((diff >= 0 ? '+' : '') + diff.toFixed(2))} من ${esc(pts[0].e.short)} إلى ${esc(pts[pts.length - 1].e.short)}</p>`;
+  return `<svg class="st-prog" viewBox="0 0 ${W} ${H + 10}" role="img" aria-label="تطور معدل القسم" dir="ltr">${grid}${line}${dots}</svg>${trend}`;
+}
+
+function cell(e: Entry | undefined): string {
+  if (e?.absent) return `<td class="abs" title="غائب">غ</td>`;
+  const v = e?.value ?? null;
+  if (v == null) return `<td class="empty" title="بدون نقطة">—</td>`;
+  return `<td class="${v < PASS_MARK ? 'lo' : v >= 14 ? 'hi' : ''}">${v.toFixed(2)}</td>`;
+}
+
+function table(c: ViewClass, sort: TableSort): string {
+  const avgOf = (s: ViewStudent) => studentAverage(c.exams.map((e) => s.entries[e.col]));
+  const key = (s: ViewStudent): number | string | null => {
+    if (sort.key === 'num') return s.num;
+    if (sort.key === 'name') return s.name;
+    if (sort.key === 'avg') return avgOf(s);
+    const e = s.entries[sort.key];
+    return e?.absent ? null : e?.value ?? null;
+  };
+  const rows = [...c.students].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    if (ka == null && kb == null) return a.num - b.num;
+    if (ka == null) return 1; // empty cells always last
+    if (kb == null) return -1;
+    const d = typeof ka === 'string' ? ka.localeCompare(kb as string, 'ar') : ka - (kb as number);
+    return d * sort.dir || a.num - b.num;
+  });
+  const th = (k: string, label: string, cls = '') => {
+    const on = sort.key === k;
+    return `<th class="${cls}" aria-sort="${on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"><button data-stats-sort="${esc(k)}">${esc(label)}<span class="st-arrow">${on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button></th>`;
+  };
+  const head = `<tr>${th('num', '#')}${th('name', 'الاسم', 'name')}${c.exams.map((e) => th(e.col, e.short)).join('')}${th('avg', 'المعدل')}</tr>`;
+  const body = rows
+    .map((s) => {
+      const a = avgOf(s);
+      return `<tr><td class="n">${s.num}</td><td class="name">${esc(s.name)}</td>${c.exams.map((e) => cell(s.entries[e.col])).join('')}<td class="avg ${a == null ? 'empty' : a < PASS_MARK ? 'lo' : a >= 14 ? 'hi' : ''}">${a == null ? '—' : a.toFixed(2)}</td></tr>`;
+    })
+    .join('');
+  return `<div class="st-table-wrap"><table class="st-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>
+  <p class="st-legend"><span class="lo">أقل من 10</span><span class="hi">14 فما فوق</span><span class="empty">— بدون نقطة</span></p>`;
+}
+
+export function detailsHtml(c: ViewClass, col: string, sort: TableSort): string {
+  const exam = c.exams.find((e) => e.col === col) ?? c.exams[0];
+  const s = c.summary.exams[exam.col];
+  const missing = c.students.filter((st) => {
+    const e = st.entries[exam.col];
+    return !e?.absent && (e?.value ?? null) == null;
+  });
+  const scored = c.students
+    .map((st) => ({ st, v: st.entries[exam.col]?.absent ? null : st.entries[exam.col]?.value ?? null }))
+    .filter((x): x is { st: ViewStudent; v: number } => x.v != null);
+  const top = [...scored].sort((a, b) => b.v - a.v || a.st.num - b.st.num).slice(0, 5);
+  const under = scored.filter((x) => x.v < PASS_MARK).sort((a, b) => a.v - b.v || a.st.num - b.st.num);
+  const li = (x: { st: ViewStudent; v: number }) => `<li><span>${esc(x.st.name)}</span><b class="${x.v < PASS_MARK ? 'lo' : x.v >= 14 ? 'hi' : ''}">${num(x.v.toFixed(2))}</b></li>`;
+  const lv = level(s.pct);
+
+  return `<div class="st-page">
+    <header class="st-head">
+      <button class="btn ghost st-back" data-stats-back>→ رجوع</button>
+      <div><h2>${esc(c.name)}</h2><span class="st-sub">${esc(c.subject)} · ${num(c.students.length)} تلميذ</span></div>
+    </header>
+    <nav class="st-seg" role="tablist">${c.exams
+      .map((e) => `<button role="tab" aria-selected="${e.col === exam.col}" class="${e.col === exam.col ? 'active' : ''}" data-stats-exam="${e.col}" title="${esc(e.label)}">${esc(e.short)}</button>`)
+      .join('')}</nav>
+
+    <section class="st-card st-progress ${lv}">
+      <div class="st-big"><b>${lv === 'full' ? '✓ ' : ''}${num(pctLabel(s.pct) + '%')}</b><span>نسبة التقدم · ${esc(exam.label)}</span></div>
+      <div class="st-track big" role="progressbar" aria-valuenow="${pctLabel(s.pct)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${s.pct}%"></span></div>
+      <p class="st-sub">${num(`${s.done}/${s.total}`)} مُدخل${s.absent ? ` (منهم ${num(s.absent)} غائب)` : ''} · ${missing.length ? `بقي ${num(missing.length)}` : 'الكل مُدخل ✓'}</p>
+      ${
+        missing.length
+          ? `<h3>بدون نقطة — اضغط لإدخال نقطته</h3><div class="st-missing">${missing
+              .map((st) => `<button data-stats-missing="${st.row}"><span class="n">${num(st.num)}</span>${esc(st.name)}</button>`)
+              .join('')}</div>`
+          : ''
+      }
+    </section>
+
+    ${tiles(c, exam.col)}
+
+    <section class="st-card">
+      <h3>توزيع النقط</h3>
+      ${s.scored ? distribution(c, exam.col) : `<p class="st-sub">لا توجد نقط بعد في ${esc(exam.short)}</p>`}
+    </section>
+
+    <div class="st-two">
+      <section class="st-card"><h3>أفضل 5</h3>${top.length ? `<ol class="st-list">${top.map(li).join('')}</ol>` : '<p class="st-sub">—</p>'}</section>
+      <section class="st-card"><h3>أقل من 10 ${under.length ? `(${num(under.length)})` : ''}</h3>${under.length ? `<ol class="st-list">${under.map(li).join('')}</ol>` : `<p class="st-sub">${s.scored ? 'لا أحد ✓' : '—'}</p>`}</section>
+    </div>
+
+    <h3 class="st-section">كل الفروض</h3>
+    <section class="st-card"><h3>تطور معدل القسم</h3>${progression(c)}</section>
+    <section class="st-card st-card-table"><h3>النقط حسب التلميذ</h3>${table(c, sort)}</section>
+  </div>`;
+}
