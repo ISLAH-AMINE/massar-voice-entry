@@ -60,6 +60,7 @@ const S = {
   ptt: readPref('ptt') === '1', // push-to-talk mode
   /** «الإحصائيات» screen: null = closed; classId null = overview, else that class's details */
   stats: null as { classId: string | null; col: string; sort: TableSort } | null,
+  statsOrder: readPref('statsOrder') || '', // overview card order: exam col / 'all' / 'name' ('' = the exam being entered)
   voiceDebug: readPref('voiceDebug') === '1' || /[?&]debug\b/.test(location.search), // 🐞 raw engine events on screen
   showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
@@ -1325,7 +1326,7 @@ function renderStats() {
   const keepScroll = el.stats.querySelector('.st-table-wrap')?.scrollLeft;
   el.stats.innerHTML = cls
     ? detailsHtml(cls, st.col, st.sort)
-    : overviewHtml(views, globalSummary(views.map((v) => v.summary)), S.examCol);
+    : overviewHtml(views, globalSummary(views.map((v) => v.summary)), S.statsOrder || S.examCol, S.examCol);
   const wrap = el.stats.querySelector('.st-table-wrap');
   if (wrap && keepScroll != null) wrap.scrollLeft = keepScroll;
 }
@@ -1406,9 +1407,14 @@ function enterFromStats(classId: string, col: string, row: number) {
 
 el.statsBtn.addEventListener('click', () => (S.stats ? leaveStats() : openStats()));
 el.stats.addEventListener('click', (e) => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort],[data-stats-order]');
   if (!t || !S.stats) return;
   const d = t.dataset;
+  if (d.statsOrder) {
+    S.statsOrder = d.statsOrder;
+    writePref('statsOrder', S.statsOrder);
+    return renderStats();
+  }
   if (d.statsClass) return openStats(d.statsClass);
   if (d.statsBack !== undefined) return history.back();
   if (d.statsExam) {

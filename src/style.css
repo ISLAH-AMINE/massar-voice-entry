@@ -457,3 +457,9 @@ tr.all-done td { text-align: center; padding: 28px 12px; color: var(--accent); f
 .st-table { width: max-content; min-width: 100%; }
 .st-table td.name { max-width: 14em; min-width: 8em; }
 .st-table th { position: static; }
+.st-order { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: -6px; }
+.st-order-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-order-opts button { font: inherit; font-size: 14px; min-height: 40px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+.st-order-opts button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.st-bar.key .st-bar-label { color: var(--ink); font-weight: 700; }
+.st-bar.key .st-track { height: 12px; }

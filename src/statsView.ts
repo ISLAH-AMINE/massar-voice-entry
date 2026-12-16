@@ -64,18 +64,36 @@ function ring(pct: number, done: number, expected: number): string {
 }
 
 // ---------- screen 1: overview ----------
-export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, currentCol: string): string {
+/** Card order: 'name' (1APIC-2, 2APIC-1, 3APIC-1…), 'all' (all columns), or an exam column. */
+export type ClassOrder = string;
+
+const byName = (a: ViewClass, b: ViewClass) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+
+/** Least complete first for the chosen exam (ties: overall progress, then name); or by class name. */
+export function orderClasses(classes: ViewClass[], order: ClassOrder): ViewClass[] {
+  if (order === 'name') return [...classes].sort(byName);
+  const pct = (c: ViewClass) => (order === 'all' ? c.summary.pct : c.summary.exams[order]?.pct ?? c.summary.pct);
+  return [...classes].sort((a, b) => pct(a) - pct(b) || a.summary.pct - b.summary.pct || byName(a, b));
+}
+
+export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, order: ClassOrder, currentCol: string): string {
   if (!classes.length) return `<p class="st-empty">افتح ملفات Massar لرؤية الإحصائيات</p>`;
-  const sorted = [...classes].sort((a, b) => a.summary.pct - b.summary.pct || a.name.localeCompare(b.name, 'ar'));
+  const sorted = orderClasses(classes, order);
   const left = global.expected - global.done;
+  const exams = classes[0].exams;
+  const sortCol = exams.some((e) => e.col === order) ? order : null;
+  const opt = (value: string, label: string) => `<button class="${value === order ? 'active' : ''}" aria-pressed="${value === order}" data-stats-order="${esc(value)}">${esc(label)}</button>`;
+  const orderBar = `<div class="st-order"><span class="st-sub">الترتيب:</span><div class="st-order-opts">${exams.map((e) => opt(e.col, e.short)).join('')}${opt('all', 'الكل')}${opt('name', 'الاسم')}</div></div>`;
+  const hint = order === 'name' ? 'حسب اسم القسم' : `الأقل تقدماً أولاً${sortCol ? ` في ${esc(exams.find((e) => e.col === sortCol)!.short)}` : ' (كل الأعمدة)'}`;
   const cards = sorted
     .map((c) => {
-      const cur = c.exams.find((e) => e.col === currentCol) ?? c.exams[0];
+      const cur = c.exams.find((e) => e.col === (sortCol ?? currentCol)) ?? c.exams[0];
       const avg = cur ? c.summary.exams[cur.col]?.average ?? null : null;
       const bars = c.exams
         .map((e) => {
           const s = c.summary.exams[e.col];
-          return bar(e.short, s.done, s.total, s.pct, `${e.label}: ${s.done}/${s.total}`);
+          const b = bar(e.short, s.done, s.total, s.pct, `${e.label}: ${s.done}/${s.total}`);
+          return e.col === sortCol ? b.replace('class="st-bar ', 'class="st-bar key ') : b;
         })
         .join('');
       return `<button class="st-card st-class" data-stats-class="${esc(c.id)}">
@@ -99,7 +117,8 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
         <span class="st-sub">${classes.length} أقسام × ${classes[0]?.exams.length ?? 4} أعمدة · ${left ? `بقيت ${num(left)}` : 'اكتمل كل شيء ✓'}</span>
       </div>
     </section>
-    <p class="st-hint">الأقل تقدماً أولاً — اضغط على قسم للتفاصيل</p>
+    ${orderBar}
+    <p class="st-hint">${hint} — اضغط على قسم للتفاصيل</p>
     <div class="st-grid">${cards}</div>
   </div>`;
 }
