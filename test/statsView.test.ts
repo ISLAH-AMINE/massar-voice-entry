@@ -31,6 +31,19 @@ describe('orderClasses', () => {
   it('by name, numbers in natural order', () => {
     expect(names(orderClasses([A, B, C, D], 'name'))).toEqual(['1APIC-2', '2APIC-1', '3APIC-2', '10APIC-1']);
   });
+  it('by success rate in the given exam: lowest first, classes with no score there last', () => {
+    const withScores = (name: string, values: (number | null)[]) => {
+      const c = cls(name, {});
+      values.forEach((v, i) => (c.students[i].entries.G = { value: v }));
+      c.summary = classSummary({ students: c.students, exams, entry: (s, col) => s.entries[col] });
+      return c;
+    };
+    const P = withScores('P', [12, 15, 8, 9]); // 50 %
+    const Q = withScores('Q', [12, 14, 16]); // 100 %
+    const R = withScores('R', [4, 6, 11]); // 33 %
+    const E = withScores('E', []); // no scores
+    expect(names(orderClasses([Q, E, P, R], 'pass', 'G'))).toEqual(['R', 'P', 'Q', 'E']);
+  });
   it('does not change the input', () => {
     const list = [A, B, C, D];
     orderClasses(list, 'name');

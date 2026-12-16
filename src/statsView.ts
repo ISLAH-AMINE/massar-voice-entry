@@ -64,27 +64,44 @@ function ring(pct: number, done: number, expected: number): string {
 }
 
 // ---------- screen 1: overview ----------
-/** Card order: 'name' (1APIC-2, 2APIC-1, 3APIC-1…), 'all' (all columns), or an exam column. */
+/** Card order: 'name' (1APIC-2, 2APIC-1, 3APIC-1…), 'all' (all columns), 'pass' (success rate), or an exam column. */
 export type ClassOrder = string;
 
 const byName = (a: ViewClass, b: ViewClass) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
-/** Least complete first for the chosen exam (ties: overall progress, then name); or by class name. */
-export function orderClasses(classes: ViewClass[], order: ClassOrder): ViewClass[] {
+/**
+ * Least complete first for the chosen exam (ties: overall progress, then name); or by class name;
+ * or 'pass': lowest success rate (≥ 10) first in `passCol`, classes with no score there last.
+ */
+export function orderClasses(classes: ViewClass[], order: ClassOrder, passCol = classes[0]?.exams[0]?.col ?? ''): ViewClass[] {
   if (order === 'name') return [...classes].sort(byName);
+  if (order === 'pass') {
+    const rate = (c: ViewClass) => c.summary.exams[passCol]?.passRate ?? null;
+    return [...classes].sort((a, b) => {
+      const ra = rate(a), rb = rate(b);
+      if (ra == null || rb == null) return (ra == null ? 1 : 0) - (rb == null ? 1 : 0) || byName(a, b);
+      return ra - rb || byName(a, b);
+    });
+  }
   const pct = (c: ViewClass) => (order === 'all' ? c.summary.pct : c.summary.exams[order]?.pct ?? c.summary.pct);
   return [...classes].sort((a, b) => pct(a) - pct(b) || a.summary.pct - b.summary.pct || byName(a, b));
 }
 
 export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, order: ClassOrder, currentCol: string): string {
   if (!classes.length) return `<p class="st-empty">افتح ملفات Massar لرؤية الإحصائيات</p>`;
-  const sorted = orderClasses(classes, order);
-  const left = global.expected - global.done;
   const exams = classes[0].exams;
+  const curExam = exams.find((e) => e.col === currentCol) ?? exams[0];
+  const sorted = orderClasses(classes, order, curExam?.col);
+  const left = global.expected - global.done;
   const sortCol = exams.some((e) => e.col === order) ? order : null;
   const opt = (value: string, label: string) => `<button class="${value === order ? 'active' : ''}" aria-pressed="${value === order}" data-stats-order="${esc(value)}">${esc(label)}</button>`;
-  const orderBar = `<div class="st-order"><span class="st-sub">الترتيب:</span><div class="st-order-opts">${exams.map((e) => opt(e.col, e.short)).join('')}${opt('all', 'الكل')}${opt('name', 'الاسم')}</div></div>`;
-  const hint = order === 'name' ? 'حسب اسم القسم' : `الأقل تقدماً أولاً${sortCol ? ` في ${esc(exams.find((e) => e.col === sortCol)!.short)}` : ' (كل الأعمدة)'}`;
+  const orderBar = `<div class="st-order"><span class="st-sub">الترتيب:</span><div class="st-order-opts">${exams.map((e) => opt(e.col, e.short)).join('')}${opt('all', 'الكل')}${opt('pass', 'النجاح')}${opt('name', 'الاسم')}</div></div>`;
+  const hint =
+    order === 'name'
+      ? 'حسب اسم القسم'
+      : order === 'pass'
+        ? `الأضعف نجاحاً أولاً في ${esc(curExam?.short ?? '')}`
+        : `الأقل تقدماً أولاً${sortCol ? ` في ${esc(exams.find((e) => e.col === sortCol)!.short)}` : ' (كل الأعمدة)'}`;
   const cards = sorted
     .map((c) => {
       const cur = c.exams.find((e) => e.col === (sortCol ?? currentCol)) ?? c.exams[0];
@@ -105,7 +122,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
           <span class="st-go" aria-hidden="true">‹</span>
         </div>
         ${bars}
-        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b> · النجاح: <b>${pass == null ? '—' : num(Math.round(pass) + '%')}</b></div>
+        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b> · <span${order === 'pass' ? ' class="st-key"' : ''}>النجاح</span>: <b>${pass == null ? '—' : num(Math.round(pass) + '%')}</b></div>
       </button>`;
     })
     .join('');
