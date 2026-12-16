@@ -58,6 +58,7 @@ const S = {
   lastVoice: null as { classId: string; examCol: string; student: Student; value: number; at: number } | null, // for «ونص» corrections
   lastHandled: null as { text: string; at: number } | null, // de-duplicates stable-partial vs final
   ptt: readPref('ptt') === '1', // push-to-talk mode
+  showVoice: readPref('showVoice') === '1', // 📝 panel with what was heard + voice commands (hidden by default)
   /** «الإحصائيات» screen: null = closed; classId null = overview, else that class's details */
   stats: null as { classId: string | null; col: string; sort: TableSort } | null,
   statsOrder: readPref('statsOrder') || '', // overview card order: exam col / 'all' / 'name' ('' = the exam being entered)
@@ -104,6 +105,7 @@ const el = {
   micBtn: $<HTMLButtonElement>('micBtn'),
   pttBtn: $<HTMLButtonElement>('pttBtn'),
   restartBtn: $<HTMLButtonElement>('restartBtn'),
+  voiceBtn: $<HTMLButtonElement>('voiceBtn'),
   debugBtn: $<HTMLButtonElement>('debugBtn'),
   voiceDebug: $('voiceDebug'),
   voice: $('voice'),
@@ -404,7 +406,6 @@ function applyVoiceEntry(st: Student, ex: Extracted | null, matchScore = 1) {
 function handleUtterance(alternatives: string[], confidence = 0) {
   const c = active();
   if (!c) return;
-  el.voice.hidden = false;
   el.interim.textContent = '';
   liveRow = null;
   el.tbody.querySelector('tr.live')?.classList.remove('live');
@@ -837,7 +838,10 @@ function renderMic(on = !!recognizer?.listening) {
     ? 'مفعّل: قل الاسم فقط، ثم اكتب النقطة بلوحة الأرقام — انقر لقول النقطة بالصوت'
     : 'قل الاسم بالصوت واكتب النقطة بلوحة الأرقام';
   el.pttBtn.title = S.ptt ? 'وضع الضغط للتحدث مفعّل — انقر للعودة إلى الاستماع المستمر' : 'وضع الضغط للتحدث (للأماكن الصاخبة)';
-  el.voice.hidden = !on && !S.heard.length && !S.ptt;
+  // what was heard + commands: hidden unless the user opens it (📝)
+  el.voice.hidden = !S.showVoice;
+  el.voiceBtn.classList.toggle('active', S.showVoice);
+  el.voiceBtn.title = S.showVoice ? 'إخفاء ما سُمع والأوامر' : 'إظهار ما سُمع والأوامر';
 }
 
 function toggleMic() {
@@ -847,8 +851,7 @@ function toggleMic() {
   if (r.listening) r.stop();
   else {
     void r.start();
-    el.voice.hidden = false;
-    renderMic(true);
+      renderMic(true);
   }
 }
 
@@ -856,7 +859,6 @@ function toggleMic() {
 function holdStart() {
   const r = ensureRecognizer();
   if (!r) return;
-  el.voice.hidden = false;
   stabilizer.reset();
   void r.holdStart();
   renderMic(true);
@@ -1846,6 +1848,11 @@ el.debugBtn.addEventListener('click', () => {
 });
 renderVoiceDebug();
 el.restartBtn.addEventListener('click', () => restartListening('↻ من جديد'));
+el.voiceBtn.addEventListener('click', () => {
+  S.showVoice = !S.showVoice;
+  writePref('showVoice', S.showVoice ? '1' : '0');
+  renderMic();
+});
 el.pending.addEventListener('click', (e) => {
   const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
   if (act === 'ok') commitPending();
