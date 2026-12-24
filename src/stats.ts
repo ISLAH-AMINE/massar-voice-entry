@@ -36,6 +36,8 @@ export interface ExamStats {
   median: number | null;
   max: number | null;
   min: number | null;
+  /** number of students with ≥ 10 */
+  passed: number;
   /** 0–100, share of scored students with ≥ 10; null when nobody is scored */
   passRate: number | null;
   /** count per band of BANDS */
@@ -97,6 +99,7 @@ export function examStats(entries: Entry[]): ExamStats {
     median: median(values),
     max: values.length ? Math.max(...values) : null,
     min: values.length ? Math.min(...values) : null,
+    passed: values.filter((v) => v >= PASS_MARK).length,
     passRate: passRate(values),
     bands: bandCounts(values),
   };

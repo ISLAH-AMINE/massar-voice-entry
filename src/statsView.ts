@@ -64,19 +64,23 @@ function ring(pct: number, done: number, expected: number): string {
 }
 
 // ---------- screen 1: overview ----------
-/** Card order: 'name' (1APIC-2, 2APIC-1, 3APIC-1…), 'all' (all columns), 'pass' (success rate), or an exam column. */
+/** Card order: 'name' (1APIC-2, 2APIC-1, 3APIC-1…), 'all' (all columns), 'pass' (students with ≥ 10), or an exam column. */
 export type ClassOrder = string;
 
 const byName = (a: ViewClass, b: ViewClass) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
 /**
  * Least complete first for the chosen exam (ties: overall progress, then name); or by class name;
- * or 'pass': lowest success rate (≥ 10) first in `passCol`, classes with no score there last.
+ * or 'pass': smallest share of the class with ≥ 10 first in `passCol` (the n/total on the cards),
+ * classes with no score there last.
  */
 export function orderClasses(classes: ViewClass[], order: ClassOrder, passCol = classes[0]?.exams[0]?.col ?? ''): ViewClass[] {
   if (order === 'name') return [...classes].sort(byName);
   if (order === 'pass') {
-    const rate = (c: ViewClass) => c.summary.exams[passCol]?.passRate ?? null;
+    const rate = (c: ViewClass) => {
+      const s = c.summary.exams[passCol];
+      return s?.scored ? s.passed / s.total : null;
+    };
     return [...classes].sort((a, b) => {
       const ra = rate(a), rb = rate(b);
       if (ra == null || rb == null) return (ra == null ? 1 : 0) - (rb == null ? 1 : 0) || byName(a, b);
@@ -87,11 +91,25 @@ export function orderClasses(classes: ViewClass[], order: ClassOrder, passCol = 
   return [...classes].sort((a, b) => pct(a) - pct(b) || a.summary.pct - b.summary.pct || byName(a, b));
 }
 
+/** «فرض 1: 12/35» for every فرض (not الأنشطة): students with ≥ 10 out of the class. */
+function passCounts(c: ViewClass, keyCol: string | null): string {
+  const cells = c.exams
+    .filter((e) => e.isFard)
+    .map((e) => {
+      const s = c.summary.exams[e.col];
+      const value = s.scored ? `<b>${num(`${s.passed}/${s.total}`)}</b>` : '<em>لم يُدخل بعد</em>';
+      return `<div class="st-pass${e.col === keyCol ? ' sorted' : ''}"><span>${esc(e.short)}</span>${value}</div>`;
+    })
+    .join('');
+  return `<div class="st-passes"><span class="st-passes-title">الحاصلون على ${num(PASS_MARK)} أو أكثر</span>${cells}</div>`;
+}
+
 export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, order: ClassOrder, currentCol: string): string {
   if (!classes.length) return `<p class="st-empty">افتح ملفات Massar لرؤية الإحصائيات</p>`;
   const exams = classes[0].exams;
   const curExam = exams.find((e) => e.col === currentCol) ?? exams[0];
-  const sorted = orderClasses(classes, order, curExam?.col);
+  const passExam = curExam?.isFard ? curExam : exams.find((e) => e.isFard) ?? curExam; // the cards show no count for الأنشطة
+  const sorted = orderClasses(classes, order, passExam?.col);
   const left = global.expected - global.done;
   const sortCol = exams.some((e) => e.col === order) ? order : null;
   const opt = (value: string, label: string) => `<button class="${value === order ? 'active' : ''}" aria-pressed="${value === order}" data-stats-order="${esc(value)}">${esc(label)}</button>`;
@@ -100,19 +118,18 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
     order === 'name'
       ? 'حسب اسم القسم'
       : order === 'pass'
-        ? `الأضعف نجاحاً أولاً في ${esc(curExam?.short ?? '')}`
+        ? `الأقل نجاحاً أولاً في ${esc(passExam?.short ?? '')}`
         : `الأقل تقدماً أولاً${sortCol ? ` في ${esc(exams.find((e) => e.col === sortCol)!.short)}` : ' (كل الأعمدة)'}`;
   const cards = sorted
     .map((c) => {
       const cur = c.exams.find((e) => e.col === (sortCol ?? currentCol)) ?? c.exams[0];
       const cs = cur ? c.summary.exams[cur.col] : undefined;
       const avg = cs?.average ?? null;
-      const pass = cs?.passRate ?? null;
       const bars = c.exams
         .map((e) => {
           const s = c.summary.exams[e.col];
           const b = bar(e.short, s.done, s.total, s.pct, `${e.label}: ${s.done}/${s.total}`);
-          return e.col === sortCol ? b.replace('class="st-bar ', 'class="st-bar key ') : b;
+          return e.col === sortCol ? b.replace('class="st-bar ', 'class="st-bar sorted ') : b;
         })
         .join('');
       return `<button class="st-card st-class" data-stats-class="${esc(c.id)}">
@@ -122,7 +139,8 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
           <span class="st-go" aria-hidden="true">‹</span>
         </div>
         ${bars}
-        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b> · <span${order === 'pass' ? ' class="st-key"' : ''}>النجاح</span>: <b>${pass == null ? '—' : num(Math.round(pass) + '%')}</b></div>
+        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b></div>
+        ${passCounts(c, order === 'pass' ? passExam?.col ?? null : null)}
       </button>`;
     })
     .join('');
@@ -145,7 +163,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
 // ---------- screen 2: class details ----------
 /** Success rate (≥ 10) among the students who have a score: neutral colour, it's a result, not a to-do. */
 function successRate(s: ExamStats): string {
-  const passN = s.passRate == null ? 0 : Math.round((s.passRate * s.scored) / 100);
+  const passN = s.passed;
   const p = s.passRate == null ? null : Math.round(s.passRate);
   return `<div class="st-rate success">
     <div class="st-big"><b>${p == null ? '—' : num(p + '%')}</b><span>نسبة النجاح (≥ ${PASS_MARK})</span></div>

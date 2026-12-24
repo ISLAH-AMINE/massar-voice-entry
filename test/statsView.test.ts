@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classSummary } from '../src/stats';
-import { detailsHtml, orderClasses, type ViewClass } from '../src/statsView';
+import { detailsHtml, orderClasses, overviewHtml, type ViewClass } from '../src/statsView';
 
 const exams = ['G', 'I', 'K', 'M'].map((col, i) => ({ col, label: col, short: 'f' + (i + 1), isFard: col !== 'M' }));
 /** A class of 10 students where `filled[col]` students have a score. */
@@ -48,6 +48,22 @@ describe('orderClasses', () => {
     const list = [A, B, C, D];
     orderClasses(list, 'name');
     expect(names(list)).toEqual(['3APIC-2', '1APIC-2', '2APIC-1', '10APIC-1']);
+  });
+});
+
+describe('overview cards: students with ≥ 10 per فرض', () => {
+  const c = cls('X', { G: 4, M: 10 });
+  c.students[0].entries.G = { value: 9.75 };
+  c.students[1].entries.G = { value: 10 };
+  c.summary = classSummary({ students: c.students, exams, entry: (s, col) => s.entries[col] });
+  const html = overviewHtml([c], { done: 14, expected: 40, pct: 35 }, 'pass', 'M');
+
+  it('counts out of the whole class, says so when nothing is entered, skips the activities', () => {
+    const cells = html.split('class="st-pass').slice(3).map((x) => x.slice(x.indexOf('>') + 1, x.indexOf('</div>')).replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').trim());
+    expect(cells).toEqual(['f1 3/10', 'f2 لم يُدخل بعد', 'f3 لم يُدخل بعد']);
+  });
+  it('sorting by success while entering the activities uses a فرض that is shown', () => {
+    expect(html).toContain('الأقل نجاحاً أولاً في f1');
   });
 });
 
