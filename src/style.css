@@ -341,9 +341,7 @@ tr.all-done td { text-align: center; padding: 28px 12px; color: var(--accent); f
 .st-card-head { display: flex; align-items: baseline; gap: 8px; }
 .st-class-name { font-size: 18px; }
 .st-go { margin-inline-start: auto; font-size: 22px; color: var(--muted); line-height: 1; }
-.st-foot { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
-.st-foot b { color: var(--ink); font-size: 15px; }
-.st-passes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 13px; color: var(--muted); }
+.st-passes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
 .st-passes-title { grid-column: 1 / -1; }
 .st-pass { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px; }
 .st-pass b { color: var(--ink); font-size: 16px; line-height: 24px; }

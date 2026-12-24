@@ -122,9 +122,6 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
         : `الأقل تقدماً أولاً${sortCol ? ` في ${esc(exams.find((e) => e.col === sortCol)!.short)}` : ' (كل الأعمدة)'}`;
   const cards = sorted
     .map((c) => {
-      const cur = c.exams.find((e) => e.col === (sortCol ?? currentCol)) ?? c.exams[0];
-      const cs = cur ? c.summary.exams[cur.col] : undefined;
-      const avg = cs?.average ?? null;
       const bars = c.exams
         .map((e) => {
           const s = c.summary.exams[e.col];
@@ -139,7 +136,6 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
           <span class="st-go" aria-hidden="true">‹</span>
         </div>
         ${bars}
-        <div class="st-foot">معدل ${esc(cur?.short ?? '')}: <b>${num(f2(avg))}</b></div>
         ${passCounts(c, order === 'pass' ? passExam?.col ?? null : null)}
       </button>`;
     })
