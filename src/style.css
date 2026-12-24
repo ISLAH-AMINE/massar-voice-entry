@@ -500,14 +500,15 @@ tr.all-done td { text-align: center; padding: 28px 12px; color: var(--accent); f
   .st-tiles .st-tile:last-child:nth-child(odd) { grid-column: auto; }
   .st-rate .st-big b { font-size: 40px; }
 }
-/* phones: # and the names stay in place (right) while the scores scroll sideways */
+/* phones: the whole results table fits the screen (no sideways scroll); names wrap in a narrow column */
 @media (max-width: 640px) {
-  .st-table { border-collapse: separate; border-spacing: 0; } /* collapsed borders don't follow a sticky cell */
-  .st-table th:first-child, .st-table td.n { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel); width: 36px; min-width: 36px; max-width: 36px; padding-inline: 2px; }
-  .st-table th:first-child button { padding: 0; gap: 2px; }
-  .st-table th.name, .st-table td.name {
-    position: sticky; inset-inline-start: 36px; z-index: 1; background: var(--panel);
-    box-shadow: -1px 0 0 var(--line), -6px 0 8px -4px rgba(16, 24, 40, .12);
-  }
-  .st-table td.name { width: 36vw; min-width: 0; max-width: 36vw; padding-inline-start: 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+  .st-table { table-layout: fixed; width: 100%; min-width: 0; font-size: 13px; }
+  .st-table th { width: 45px; }
+  .st-table th:first-child { width: 26px; }
+  .st-table th.name { width: auto; }
+  .st-table th button { flex-direction: column; gap: 0; padding: 0; font-size: 12px; }
+  .st-table th[aria-sort="none"] .st-arrow { display: none; }
+  .st-table td { padding: 8px 1px; }
+  .st-table td.n { font-size: 11px; }
+  .st-table td.name { min-width: 0; max-width: none; padding-inline: 4px; white-space: normal; overflow-wrap: break-word; line-height: 1.3; }
 }
