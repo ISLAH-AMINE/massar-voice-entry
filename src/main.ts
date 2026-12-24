@@ -9,6 +9,7 @@ import { interpret, interpretOne, SURE_MATCH } from './voice/interpret';
 import { chatterReason, fractionOnly, Stabilizer } from './voice/noise';
 import { checkScore } from './score/validate';
 import { parseStudentRef } from './match/studentRef';
+import { searchAll, type Hit } from './match/globalSearch';
 import { matchCommand, endsWithRestart, COMMAND_WORDS, type Command } from './voice/commands';
 import qrcode from 'qrcode-generator';
 import { classSummary, globalSummary, type Entry } from './stats';
@@ -66,6 +67,7 @@ const S = {
   showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
   pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean } | null,
+  found: null as { classId: string; col: string; row: number } | null, // opened from 🔎: shown (while selected) even if already scored
   pending: null as Pending | null, // voice entry waiting for auto-commit / confirmation
   heard: [] as { text: string; outcome: string; cls: string }[], // recent utterances (newest first)
 };
@@ -77,6 +79,13 @@ const el = {
   openBtn: $('openBtn'),
   syncBtn: $<HTMLButtonElement>('syncBtn'),
   statsBtn: $<HTMLButtonElement>('statsBtn'),
+  findBtn: $<HTMLButtonElement>('findBtn'),
+  findDlg: $<HTMLDialogElement>('findDlg'),
+  findInput: $<HTMLInputElement>('findInput'),
+  findMic: $<HTMLButtonElement>('findMic'),
+  findClose: $<HTMLButtonElement>('findClose'),
+  findHint: $('findHint'),
+  findList: $('findList'),
   stats: $('stats'),
   syncDlg: $<HTMLDialogElement>('syncDlg'),
   syncBody: $('syncBody'),
@@ -775,7 +784,7 @@ function isCompleteEntry(text: string): boolean {
 const stabilizer = new Stabilizer(isCompleteEntry, 1000);
 let restartTailTimer: number | undefined;
 setInterval(() => {
-  if (!recognizer?.listening) return;
+  if (!recognizer?.listening || el.findDlg.open) return;
   const text = stabilizer.check(Date.now());
   if (!text) return;
   // Chrome hasn't heard a pause (noise) but the phrase is clearly done: use it now,
@@ -801,13 +810,15 @@ function ensureRecognizer(): Recognizer | null {
   }
   if (recognizer) return recognizer;
   recognizer = new Recognizer('ar-MA');
-  recognizer.onInterim = onInterim;
-  recognizer.onFinal = (res: FinalResult) => handleUtterance(res.alternatives, res.confidence);
+  // while 🔎 is open, what is heard is a name to look for: it must never reach the score entry
+  recognizer.onInterim = (t) => (el.findDlg.open ? findHeard([t], false) : onInterim(t));
+  recognizer.onFinal = (res: FinalResult) => (el.findDlg.open ? findHeard(res.alternatives, true) : handleUtterance(res.alternatives, res.confidence));
   recognizer.onDebug = voiceDebugLine;
   voiceDebugLine(recognizer.mobile ? 'mode: mobile — engine opens the mic, restart +250ms' : 'mode: desktop — noise-suppressed mic track');
   recognizer.onStuck = () => logHeard('↻ أعدت الاستماع (ضجيج)', 'muted', el.interim.textContent || '');
   recognizer.onState = (state, msg) => {
     renderMic(state === 'listening' || (state === 'error' && recognizer!.listening));
+    if (el.findDlg.open) return renderFindMic(msg); // a toast would be behind the dialog
     if (msg) toast(msg, true);
   };
   return recognizer;
@@ -1275,7 +1286,7 @@ applyPhoneTexts();
 function render() {
   const c = active();
   if (S.stats && !S.classes.length) S.stats = null;
-  el.statsBtn.hidden = !S.classes.length;
+  el.statsBtn.hidden = el.findBtn.hidden = !S.classes.length;
   el.statsBtn.classList.toggle('active', !!S.stats);
   el.stats.hidden = !S.stats;
   el.drop.hidden = !!c || !!S.stats;
@@ -1387,8 +1398,8 @@ window.addEventListener('popstate', (e) => {
   } else finishLeaveStats();
 });
 
-/** Missing student tapped: go to entry for this student and exam. */
-function enterFromStats(classId: string, col: string, row: number) {
+/** Open a student's class on the given exam (from the dashboard or 🔎), then run `then`. */
+function jumpTo(classId: string, col: string, row: number, then: (st: Student) => void) {
   leaveStats(() => {
     const c = S.classes.find((x) => x.id === classId);
     const st = c?.parsed.students.find((s) => s.row === row);
@@ -1402,10 +1413,159 @@ function enterFromStats(classId: string, col: string, row: number) {
     el.search.value = el.score.value = '';
     save();
     render();
-    if (S.typeScore) openPad(st);
-    else selectStudent(st);
+    then(st);
   });
 }
+
+/** Missing student tapped: go to entry for this student and exam. */
+function enterFromStats(classId: string, col: string, row: number) {
+  jumpTo(classId, col, row, (st) => (S.typeScore ? openPad(st) : selectStudent(st)));
+}
+
+// ---------- 🔎 find a student in any class, by typing or by voice ----------
+const FIND_MAX = 30;
+let findHits: Hit<Student>[] = [];
+let findIdx = 0;
+let findOpen = false;
+let findResume = false; // the class was listening when 🔎 opened → listen again if it is closed without a choice
+
+function openFind() {
+  if (!S.classes.length || el.findDlg.open) return;
+  findResume = !S.ptt && !!(recognizer?.listening || S.pad?.paused);
+  flushPending();
+  closePad(false);
+  closePick();
+  closeTeach();
+  recognizer?.cancel();
+  clearTimeout(restartTailTimer);
+  stabilizer.reset();
+  el.interim.textContent = '';
+  el.findInput.value = '';
+  el.findMic.hidden = !Recognizer.supported();
+  el.findDlg.showModal();
+  findOpen = true;
+  el.findInput.focus();
+  renderFind([]);
+  renderFindMic();
+}
+
+/** Done here and not on the dialog's `close` event, which can come late. */
+function closeFind() {
+  if (!findOpen) return;
+  findOpen = false;
+  recognizer?.cancel(); // first: a name still being heard must not reach the class
+  if (el.findDlg.open) el.findDlg.close();
+  renderMic(false);
+  if (findResume && recognizer) {
+    void recognizer.start();
+    renderMic(true);
+  }
+  findResume = false;
+}
+
+function renderFindMic(message = '') {
+  const on = !!recognizer?.listening;
+  el.findMic.classList.toggle('on', on);
+  el.findMic.textContent = on ? '■' : '🎤';
+  el.findMic.title = on ? 'إيقاف الاستماع' : 'قل اسم التلميذ';
+  el.findMic.setAttribute('aria-label', el.findMic.title);
+  if (message) el.findHint.textContent = message;
+  else if (!el.findInput.value.trim()) el.findHint.textContent = on ? 'أسمعك… قل اسم التلميذ' : `في كل الأقسام المفتوحة (${S.classes.length})`;
+}
+
+function renderFind(queries: string[]) {
+  const asked = queries.some((q) => normalizeArabic(q));
+  const all = asked ? searchAll(S.classes.map((c) => ({ id: c.id, index: nameIndex(c) })), queries) : [];
+  findHits = all.slice(0, FIND_MAX);
+  findIdx = 0;
+  if (asked)
+    el.findHint.textContent = !all.length
+      ? 'لا يوجد تلميذ بهذا الاسم في الأقسام المفتوحة'
+      : all.length > FIND_MAX
+        ? `أول ${FIND_MAX} من ${all.length} — أضف جزءاً من الاسم`
+        : `عدد النتائج: ${all.length}`;
+  el.findList.innerHTML = findHits
+    .map((h, i) => {
+      const c = S.classes.find((x) => x.id === h.classId)!;
+      const exam = c.parsed.exams[0];
+      const v = current(c, h.student, exam.col);
+      return `<li><button type="button" data-hit="${i}" class="${i === findIdx ? 'sel' : ''}">
+        <span class="find-name">${esc(h.student.name)}</span>
+        <span class="find-class">${esc(c.parsed.className || c.fileName)}</span>
+        <span class="find-score">${esc(shortExamLabel(exam.label))}: ${v === null ? '—' : `<b class="mono" dir="ltr">${fmt(v)}</b>`}</span>
+      </button></li>`;
+    })
+    .join('');
+  el.findList.scrollTop = 0;
+}
+
+function findHeard(readings: string[], final: boolean) {
+  const said = readings.filter((r) => r.trim());
+  if (!said.length || !recognizer?.listening) return; // silence, or a late result after stopping
+  el.findInput.value = said[0];
+  renderFind(said);
+  if (final) {
+    recognizer.cancel(); // one name per press
+    renderFindMic();
+  }
+}
+
+/** A result was chosen: its class opens on the first exam with the student's score highlighted. */
+function chooseHit(i: number) {
+  const h = findHits[i];
+  const c = S.classes.find((x) => x.id === h?.classId);
+  if (!h || !c) return;
+  const col = c.parsed.exams[0].col;
+  findResume = false;
+  closeFind();
+  jumpTo(c.id, col, h.student.row, (st) => {
+    S.found = { classId: c.id, col, row: st.row };
+    selectStudent(st, false);
+  });
+}
+
+el.findBtn.addEventListener('click', openFind);
+el.findClose.addEventListener('click', closeFind);
+el.findDlg.addEventListener('cancel', (e) => {
+  e.preventDefault(); // Esc / phone back button
+  closeFind();
+});
+el.findDlg.addEventListener('click', (e) => {
+  if (e.target === el.findDlg) return closeFind(); // backdrop
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-hit]');
+  if (b) chooseHit(+b.dataset.hit!);
+});
+el.findDlg.addEventListener('close', () => !el.findDlg.open && closeFind()); // closed by the browser itself
+el.findInput.addEventListener('input', () => {
+  if (recognizer?.listening) recognizer.cancel(); // typing takes over
+  renderFind([el.findInput.value]);
+  renderFindMic();
+});
+el.findInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    chooseHit(findIdx);
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && findHits.length) {
+    e.preventDefault();
+    findIdx = (findIdx + (e.key === 'ArrowDown' ? 1 : -1) + findHits.length) % findHits.length;
+    el.findList.querySelectorAll<HTMLElement>('[data-hit]').forEach((b, i) => {
+      b.classList.toggle('sel', i === findIdx);
+      if (i === findIdx) b.scrollIntoView({ block: 'nearest' });
+    });
+  }
+});
+el.findMic.addEventListener('click', () => {
+  const r = ensureRecognizer();
+  if (!r) return;
+  if (r.listening) r.cancel();
+  else {
+    el.findInput.value = '';
+    renderFind([]);
+    el.findInput.blur(); // no phone keyboard over the results
+    void r.start();
+  }
+  renderFindMic();
+});
 
 el.statsBtn.addEventListener('click', () => (S.stats ? leaveStats() : openStats()));
 el.stats.addEventListener('click', (e) => {
@@ -1476,7 +1636,8 @@ function renderTable() {
     '</tr>';
   // computer + «name by voice»: the found student's cell is where the score is typed
   const p = S.pad && !usePad() && S.pad.classId === c.id ? S.pad : null;
-  const rows = c.parsed.students.map((st, i) => ({ st, i })).filter(({ st }) => !isDone(c, st) || st.row === p?.student.row);
+  const f = S.found?.classId === c.id && S.found.col === S.examCol && S.found.row === S.selRow ? S.found : null;
+  const rows = c.parsed.students.map((st, i) => ({ st, i })).filter(({ st }) => !isDone(c, st) || st.row === p?.student.row || st.row === f?.row);
   el.tbody.innerHTML = rows.length
     ? rows
     .map(({ st, i }) => {
@@ -1829,13 +1990,13 @@ el.micBtn.addEventListener('contextmenu', (e) => S.ptt && e.preventDefault()); /
 // push-to-talk on a keyboard: hold Space (when not typing)
 const typingTarget = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
 window.addEventListener('keydown', (e) => {
-  if (S.ptt && !S.stats && e.code === 'Space' && !e.repeat && !typingTarget(e.target) && !el.confirm.open) {
+  if (S.ptt && !S.stats && !el.findDlg.open && e.code === 'Space' && !e.repeat && !typingTarget(e.target) && !el.confirm.open) {
     e.preventDefault();
     holdStart();
   }
 });
 window.addEventListener('keyup', (e) => {
-  if (S.ptt && e.code === 'Space' && !typingTarget(e.target)) {
+  if (S.ptt && !el.findDlg.open && e.code === 'Space' && !typingTarget(e.target)) {
     e.preventDefault();
     holdEnd();
   }
@@ -1886,7 +2047,7 @@ el.pad.addEventListener('click', (e) => {
 window.addEventListener(
   'keydown',
   (e) => {
-    if (el.confirm.open || el.syncDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el.confirm.open || el.syncDlg.open || el.findDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     const digitKey = e.key.length === 1 && /[0-9٠-٩.,]/.test(e.key);
     if (!S.pad) {
       // typed a digit while the name is still being heard: open that student's cell with the digit in it

@@ -70,11 +70,17 @@ pointing at `database.rules.json`), then open `http://localhost:5174/?emu`.
   similar name. With twins, «بوزيدي» alone goes to the one still without a score. «رقم 5» keeps the original
   numbers. **👁 إظهار الكل** shows everyone again (and lets voice reach them to change a score).
 
+### 🔎 Find a student in any class
+Tap **🔎** in the header, then type part of a name or tap 🎤 and say it. Every open or synced class is
+searched (Arabic or Latin letters, small mistakes accepted). Tap a result: the student's class opens on the
+first exam with their score highlighted, even when students who already have a score are hidden. While the
+search is open, nothing you say can enter a score.
+
 ### 📊 الإحصائيات (statistics)
 Tap **📊 الإحصائيات** in the header (shown once a class is open). Read-only, computed live from every open
 or synced class, and updated after every entry.
 - **Overview:** one ring for all entries (classes × 4 columns), then one card per class with a bar per exam
-  (`31/38 · 82%`; red < 50 %, orange 50–99 %, green ✓ at 100 %) and the class average of the selected exam.
+  (`31/38 · 82%`; red < 50 %, orange 50–99 %, green ✓ at 100 %) and the number of students with 10 or more in each فرض.
   Least complete classes come first. Tap a card for its details.
 - **Class details:** exam tabs; progress and the list of students without a score (tap one → straight to
   entering their score); completion and success rate (≥ 10) side by side; average, median, highest, lowest and absents; the score

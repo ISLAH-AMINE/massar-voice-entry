@@ -199,6 +199,18 @@ export class Recognizer {
     }
   }
 
+  /** Stop and throw away what is being heard: no result comes after this. */
+  cancel() {
+    this.want = false;
+    this.cancelPendingBegin();
+    this.stopWatchdog();
+    try {
+      this.rec.abort();
+    } catch {
+      /* not started */
+    }
+  }
+
   /** Drop what is being heard right now and start fresh. */
   restart() {
     if (!this.want) return void this.start();

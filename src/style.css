@@ -248,6 +248,25 @@ tr.live td.active-col { outline: 2px dashed #0891b2; outline-offset: -2px; }
 .sync-dlg hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .small { font-size: 13px; }
 
+/* 🔎 find a student in any class: near the top, so the phone keyboard never covers the results */
+.find-dlg { width: min(520px, calc(100vw - 24px)); margin-top: 12px; padding: 12px; }
+.find-bar { display: flex; gap: 8px; }
+.find-bar input { flex: 1; min-width: 0; font: inherit; font-size: 17px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.find-bar input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.find-bar .btn { min-width: 46px; min-height: 44px; }
+#findMic.on { background: var(--danger); border-color: var(--danger); color: #fff; }
+.find-dlg .find-hint { margin: 8px 2px; font-size: 13px; color: var(--muted); }
+.find-list { list-style: none; margin: 0; padding: 0; max-height: min(60vh, 520px); max-height: min(60dvh, 520px); overflow: auto; }
+.find-list button {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; min-height: 48px; padding: 8px 10px;
+  font: inherit; color: inherit; text-align: start; background: none; border: 0; border-bottom: 1px solid var(--line); cursor: pointer;
+}
+.find-list button.sel, .find-list button:hover { background: var(--accent-soft); }
+.find-name { font-weight: 600; grid-row: span 2; align-self: center; overflow-wrap: anywhere; }
+.find-class { font-size: 14px; color: var(--accent); font-weight: 600; text-align: end; }
+.find-score { font-size: 13px; color: var(--muted); text-align: end; }
+.find-score b { color: var(--ink); }
+
 /* number pad (phones/tablets): docked at the bottom like the phone's own keyboard */
 .pad {
   position: fixed; z-index: 15; inset-inline: 0; bottom: 0;

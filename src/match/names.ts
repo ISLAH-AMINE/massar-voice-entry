@@ -140,19 +140,7 @@ export class NameIndex<T extends Named> {
       const m = { student: aliased, score: 1 };
       return { status: 'confident', ranked: [m], options: [m], more: 0 };
     }
-    const q = tokens(normalizeArabic(query).toLowerCase());
-    if (!q.length) return { status: 'none', ranked: [], options: [], more: 0 };
-    const qa = q.map((t) => (isLatin(t) ? latinToArabic(t) : t));
-    const qLatin = q.map(isLatin);
-    const qskel = qa.map((t, i) => arabicSkeleton(t, qLatin[i]));
-
-    const ranked: Match<T>[] = [];
-    for (const e of this.entries) {
-      const score = scoreEntry(qa, qskel, qLatin, e);
-      if (score >= MIN_SCORE) ranked.push({ student: e.student, score });
-    }
-    ranked.sort((a, b) => b.score - a.score);
-
+    const ranked = this.rank(query);
     if (!ranked.length) return { status: 'none', ranked, options: [], more: 0 };
     const top = ranked[0].score;
     const close = ranked.filter((m) => top - m.score < OPTION_BAND);
@@ -164,6 +152,45 @@ export class NameIndex<T extends Named> {
       options: close.slice(0, MAX_OPTIONS),
       more: Math.max(0, close.length - MAX_OPTIONS),
     };
+  }
+
+  /**
+   * Every plausible student, best first, for a list the user picks from. Unlike match():
+   * a learned alias is one more result (it doesn't hide the others), and the first
+   * letters are enough («مح» → محمد), since the text is still being typed.
+   */
+  search(query: string): Match<T>[] {
+    const best = new Map(this.rank(query).map((m) => [m.student, m.score]));
+    const aliased = this.aliases.get(NameIndex.aliasKey(query));
+    if (aliased) best.set(aliased, 1);
+    const strip = (w: string) => w.replace(/^ال(?=.)/, '');
+    const q = tokens(normalizeArabic(query));
+    if (q.length)
+      for (const e of this.entries) {
+        const free = [...e.toks];
+        const all = q.every((w) => {
+          const i = free.findIndex((t) => t.startsWith(w) || strip(t).startsWith(strip(w)));
+          if (i >= 0) free.splice(i, 1);
+          return i >= 0;
+        });
+        if (all) best.set(e.student, Math.max(best.get(e.student) ?? 0, 0.7));
+      }
+    return [...best].map(([student, score]) => ({ student, score })).sort((a, b) => b.score - a.score);
+  }
+
+  private rank(query: string): Match<T>[] {
+    const q = tokens(normalizeArabic(query).toLowerCase());
+    if (!q.length) return [];
+    const qa = q.map((t) => (isLatin(t) ? latinToArabic(t) : t));
+    const qLatin = q.map(isLatin);
+    const qskel = qa.map((t, i) => arabicSkeleton(t, qLatin[i]));
+
+    const ranked: Match<T>[] = [];
+    for (const e of this.entries) {
+      const score = scoreEntry(qa, qskel, qLatin, e);
+      if (score >= MIN_SCORE) ranked.push({ student: e.student, score });
+    }
+    return ranked.sort((a, b) => b.score - a.score);
   }
 
   /** Students whose name contains a token equal to `word` (normalized). */

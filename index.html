@@ -18,6 +18,7 @@
         +<span class="xs-hide"> ملفات</span>
         <input id="fileInput" type="file" accept=".xlsx,.json,application/json" multiple hidden />
       </label>
+      <button id="findBtn" class="btn ghost" title="البحث عن تلميذ في كل الأقسام" aria-label="البحث عن تلميذ في كل الأقسام" hidden>🔎</button>
       <button id="statsBtn" class="btn ghost" title="الإحصائيات: تقدم الإدخال ونتائج كل قسم" hidden>📊 الإحصائيات</button>
       <button id="syncBtn" class="btn ghost" title="ربط الهاتف والحاسوب (مزامنة فورية)">🔗<span class="xs-hide"> ربط</span></button>
     </header>
@@ -104,6 +105,16 @@
     <dialog id="syncDlg" class="sync-dlg">
       <button type="button" class="btn ghost icon close" data-sync="close" title="إغلاق">×</button>
       <div id="syncBody"></div>
+    </dialog>
+
+    <dialog id="findDlg" class="find-dlg" aria-label="البحث عن تلميذ">
+      <div class="find-bar">
+        <input id="findInput" type="text" placeholder="اسم التلميذ…" autocomplete="off" enterkeyhint="search" aria-label="اسم التلميذ" />
+        <button type="button" id="findMic" class="btn icon" title="قل اسم التلميذ" aria-label="قل اسم التلميذ">🎤</button>
+        <button type="button" id="findClose" class="btn ghost icon" title="إغلاق" aria-label="إغلاق">×</button>
+      </div>
+      <p id="findHint" class="find-hint" aria-live="polite"></p>
+      <ol id="findList" class="find-list"></ol>
     </dialog>
 
     <div id="toast" class="toast" hidden></div>

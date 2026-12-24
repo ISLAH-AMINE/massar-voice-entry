@@ -201,6 +201,19 @@ describe('Recognizer on desktop', () => {
     expect(t.stop).toHaveBeenCalled();
   });
 
+  it('cancel(): aborts, does not restart, and can start again', async () => {
+    const r = new Recognizer('ar-MA', false);
+    await r.start();
+    const e = FakeEngine.last;
+    const abort = vi.spyOn(e, 'abort');
+    r.cancel();
+    expect(abort).toHaveBeenCalled();
+    expect(r.listening).toBe(false);
+    expect(e.starts).toHaveLength(1);
+    await r.start();
+    expect(e.starts).toHaveLength(2);
+  });
+
   it('counts every unplanned end (unchanged guard)', async () => {
     const r = new Recognizer('ar-MA', false);
     await r.start();
