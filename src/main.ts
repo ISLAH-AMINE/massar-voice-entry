@@ -15,7 +15,8 @@ import qrcode from 'qrcode-generator';
 import { classSummary, globalSummary, type Entry } from './stats';
 import { calcColumn, calcReady, type CalcSpec } from './calc';
 import { overviewHtml, detailsHtml, calcFormHtml, calcPreviewHtml, type ViewClass, type TableSort } from './statsView';
-import { SyncEngine, type SyncHost } from './sync/engine';
+import { SyncEngine, stampTimes, effective, type SyncHost, type Conflict, type Pick } from './sync/engine';
+import { conflictsHtml, defaultPicks, type Choice } from './sync/conflictView';
 import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
 import { firebaseConfig } from './sync/config';
 import { isSessionFileName, sessionFileName, packSession, unpackSession, sameClass, mergeEdits, pruneEdits, type SessionClass, type Edits } from './session';
@@ -32,8 +33,7 @@ interface ClassState {
   aliases?: Record<string, number>; // learned misheard name → student row
   handle?: FileSystemFileHandle; // the original file on disk (Chrome/Edge on a computer) → save overwrites it
   lastSaved?: Uint8Array; // what we last wrote there (to detect changes made outside the app)
-  times?: Record<string, number>; // sync: when each cell last changed (server clock)
-  syncKey?: string; // sync: opaque class key (not saved; depends on the link)
+  times?: Record<string, number>; // when each cell last changed, linked or not (decides which device is newer)
 }
 interface UndoEntry {
   classId: string;
@@ -87,6 +87,9 @@ const el = {
   calcForm: $('calcForm'),
   calcOut: $('calcOut'),
   calcApply: $<HTMLButtonElement>('calcApply'),
+  conflictDlg: $<HTMLDialogElement>('conflictDlg'),
+  conflictBody: $('conflictBody'),
+  conflictApply: $<HTMLButtonElement>('conflictApply'),
   findBtn: $<HTMLButtonElement>('findBtn'),
   findDlg: $<HTMLDialogElement>('findDlg'),
   findInput: $<HTMLInputElement>('findInput'),
@@ -226,12 +229,17 @@ async function addFiles(files: FileList | File[] | Opened[]) {
       // keep the entered scores, link to this file
       const edits = pruneEdits(parsed, same.edits);
       const n = Object.keys(edits).length;
+      // a score that differs only because this file differs was not "entered" at the old time
+      const now = { ...same, parsed, edits };
+      const times = Object.fromEntries(Object.entries(same.times ?? {}).filter(([ref]) => effective(same, ref) === effective(now, ref)));
+      Object.assign(same, { times });
       Object.assign(same, { fileName: f.name, bytes, parsed, edits, dirty: n > 0, handle: handle ?? same.handle, lastSaved: undefined });
       id = same.id;
       if (n) toast(`${f.name}: رُبط بالملف — النقط المُدخلة محفوظة (${n})`);
     } else if (existing) {
       if (Object.keys(existing.edits).length && !(await ask(`${f.name} مفتوح وفيه تعديلات غير مصدّرة. استبداله وحذف التعديلات؟`))) continue;
-      Object.assign(existing, { bytes, parsed, edits: {}, dirty: false, handle, lastSaved: undefined });
+      sync?.forget(existing); // another class under the same file name
+      Object.assign(existing, { bytes, parsed, edits: {}, times: undefined, dirty: false, handle, lastSaved: undefined });
       S.undo = S.undo.filter((u) => u.classId !== f.name);
     } else {
       S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
@@ -239,7 +247,7 @@ async function addFiles(files: FileList | File[] | Opened[]) {
     S.activeId = id;
     const opened = S.classes.find((x) => x.id === id)!;
     warnCommandCollisions(opened);
-    if (sync) void sync.keyOf(opened).then((k) => unignoreClass(k)).then(() => sync?.classAdded(opened));
+    void syncOpened(opened);
   }
   S.selRow = null;
   save();
@@ -253,9 +261,28 @@ async function closeClass(id: string) {
   S.classes = S.classes.filter((x) => x.id !== id);
   S.undo = S.undo.filter((u) => u.classId !== id);
   if (S.activeId === id) S.activeId = S.classes[0]?.id ?? '';
+  sync?.forget(c);
   if (sync) void sync.keyOf(c).then(ignoreClass); // don't download it again from the other device
   save();
   render();
+}
+
+/** These cells were changed here: remember when (even with no link), and send them if linked. */
+function cellsChanged(c: ClassState, refs: string[]) {
+  if (sync) sync.localChange(c, refs);
+  else stampTimes(c, refs, Date.now());
+}
+
+/** A file was opened: compare all of it with the linked devices, not only what was typed here. */
+async function syncOpened(c: ClassState) {
+  const s = sync;
+  if (!s) return;
+  const key = await s.keyOf(c);
+  if (s !== sync) return;
+  unignoreClass(key);
+  setClassMerged(key, false);
+  await s.classAdded(c);
+  await s.recheck(c);
 }
 
 // ---------- commit / undo ----------
@@ -281,7 +308,7 @@ function setEdit(c: ClassState, st: Student, col: string, value: number | null |
   if (value === undefined || value === st.scores[col]) delete c.edits[ref];
   else c.edits[ref] = value;
   c.dirty = true;
-  sync?.localChange(c, [ref]);
+  cellsChanged(c, [ref]);
   S.selRow = st.row;
   save();
   render();
@@ -297,7 +324,7 @@ function writeCells(c: ClassState, cells: { ref: string; value: number | null | 
     else c.edits[ref] = value;
   }
   c.dirty = true;
-  sync?.localChange(c, cells.map((x) => x.ref));
+  cellsChanged(c, cells.map((x) => x.ref));
   save();
   render();
 }
@@ -1089,8 +1116,8 @@ async function importSession(f: File) {
     const nc: ClassState = { id, fileName: p.inc.fileName, bytes: p.inc.bytes, parsed: p.parsed, edits: { ...p.inc.edits }, dirty: Object.keys(p.inc.edits).length > 0, aliases: p.inc.aliases };
     S.classes.push(nc);
     S.activeId = id;
-    sync?.localChange(nc, Object.keys(nc.edits));
-    void sync?.classAdded(nc);
+    cellsChanged(nc, Object.keys(nc.edits));
+    void syncOpened(nc);
   }
   for (const p of merged) {
     const c = p.local!;
@@ -1098,7 +1125,7 @@ async function importSession(f: File) {
     c.edits = p.merge!.edits;
     c.dirty = true;
     const touched = new Set([...Object.keys(before), ...Object.keys(c.edits)]);
-    sync?.localChange(c, [...touched].filter((r) => before[r] !== c.edits[r]));
+    cellsChanged(c, [...touched].filter((r) => before[r] !== c.edits[r]));
     // learned names: keep ours, add theirs (only rows that still hold the same student)
     for (const [k, row] of Object.entries(p.inc.aliases ?? {})) {
       if (c.aliases?.[k] !== undefined) continue;
@@ -2344,6 +2371,7 @@ window.addEventListener('beforeunload', (e) => {
 // ---------- real-time sync between the user's devices (end-to-end encrypted) ----------
 interface SyncSaved extends LinkInfo {
   ignored?: string[]; // class keys closed on this device
+  merged?: string[]; // class keys already compared in full with this link
 }
 let sync: SyncEngine | null = null;
 let syncSaved: SyncSaved | null = null;
@@ -2373,6 +2401,66 @@ function unignoreClass(key: string) {
   syncSaved.ignored = syncSaved.ignored.filter((k) => k !== key);
   saveSyncLink();
 }
+
+function setClassMerged(key: string, on: boolean) {
+  if (!syncSaved || !!syncSaved.merged?.includes(key) === on) return;
+  syncSaved.merged = on ? [...(syncSaved.merged ?? []), key] : syncSaved.merged!.filter((k) => k !== key);
+  saveSyncLink();
+}
+
+// «which score to keep?»: one class at a time
+let conflict: { c: ClassState; list: Conflict[]; picks: Choice[]; done: (p: Pick[] | null) => void } | null = null;
+let conflictQueue: Promise<unknown> = Promise.resolve();
+function askConflicts(c: ClassState, list: Conflict[]): Promise<Pick[] | null> {
+  const engine = sync;
+  const next = conflictQueue.then(() => {
+    if (sync !== engine || !S.classes.includes(c)) return null; // unlinked or closed while waiting
+    return new Promise<Pick[] | null>((done) => {
+      conflict = { c, list, picks: defaultPicks(list), done };
+      renderConflicts();
+      el.conflictDlg.showModal();
+      el.conflictBody.scrollTop = 0;
+    });
+  });
+  conflictQueue = next;
+  return next;
+}
+function renderConflicts() {
+  if (!conflict) return;
+  const top = el.conflictBody.querySelector('.cf-list')?.scrollTop ?? 0;
+  el.conflictBody.innerHTML = conflictsHtml(conflict.c.parsed, conflict.list, conflict.picks);
+  el.conflictBody.querySelector('.cf-list')!.scrollTop = top;
+  const left = conflict.picks.filter((p) => !p).length;
+  el.conflictApply.disabled = left > 0;
+  el.conflictApply.textContent = left ? `بقي ${left} للاختيار` : `✓ اعتماد (${conflict.list.length})`;
+}
+function answerConflicts(picks: Pick[] | null) {
+  const q = conflict;
+  conflict = null;
+  if (el.conflictDlg.open) el.conflictDlg.close();
+  q?.done(picks);
+}
+el.conflictBody.addEventListener('click', (e) => {
+  if (!conflict) return;
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cf]');
+  if (!b) return;
+  const pick = b.dataset.cf as Pick;
+  if (b.dataset.i === undefined) conflict.picks = conflict.picks.map(() => pick);
+  else conflict.picks[+b.dataset.i] = pick;
+  renderConflicts();
+});
+el.conflictApply.addEventListener('click', () => {
+  if (conflict && conflict.picks.every(Boolean)) answerConflicts(conflict.picks as Pick[]);
+});
+function postponeConflicts() {
+  answerConflicts(null);
+  toast('لم تتغيّر هذه النقط. سنسألك مرة أخرى عند فتح التطبيق');
+}
+$('conflictLater').addEventListener('click', postponeConflicts);
+el.conflictDlg.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  postponeConflicts(); // Escape / back
+});
 
 let syncRenderTimer: number | undefined;
 const syncHost: SyncHost = {
@@ -2405,12 +2493,17 @@ const syncHost: SyncHost = {
     }, 60);
   },
   ignored: (key) => !!syncSaved?.ignored?.includes(key),
+  parse: parseMassar,
+  resolve: (c, list) => askConflicts(c as ClassState, list),
+  merged: (key) => !!syncSaved?.merged?.includes(key),
+  setMerged: (key) => setClassMerged(key, true),
 };
 
 async function startSync(link: SyncSaved) {
   const setup = syncSetup();
   if (!setup) return;
   sync?.stop();
+  answerConflicts(null);
   syncSaved = link;
   const { FirebaseTransport } = await import('./sync/firebase'); // loaded only when sync is used
   const engine = new SyncEngine(link, new FirebaseTransport(setup.config, setup.emulator), syncHost);
@@ -2430,6 +2523,7 @@ async function startSync(link: SyncSaved) {
 function stopSync() {
   sync?.stop();
   sync = null;
+  answerConflicts(null);
   syncSaved = null;
   saveSyncLink();
   renderSync();

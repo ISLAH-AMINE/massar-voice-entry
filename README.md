@@ -36,7 +36,10 @@ The session (files, scores, learned names) autosaves in the browser.
 - **Encrypted end to end.** The QR code / link holds a random key that never leaves your devices (it is in the
   URL `#fragment`, which browsers don't send to servers). Every class file, score and learned name is
   AES-GCM encrypted before it is sent; the database only stores unreadable text. Don't share the link.
-- Each cell keeps the time of its last change; the newest change wins.
+- Each cell keeps the time of its last change, linked or not. While linked, the newest change wins.
+- The first time a class meets a link (or when its file is reopened), everything is compared, including scores
+  that are only inside the Excel files. Missing scores are filled in on both sides; when the two devices have
+  different scores for the same cell, the app asks which one to keep and changes nothing until you answer.
 - Closing a class tab on one device doesn't delete it elsewhere (and it won't be downloaded again there).
 - **📤 إرسال كملف** (in the 🔗 dialog) still exports everything as a `.json` file for use without internet;
   open it on the other device with **+ ملفات**.
