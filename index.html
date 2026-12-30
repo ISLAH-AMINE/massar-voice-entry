@@ -117,6 +117,13 @@
       <ol id="findList" class="find-list"></ol>
     </dialog>
 
+    <dialog id="calcDlg" class="calc-dlg" aria-label="حساب عمود">
+      <div class="calc-head"><b id="calcTitle"></b><button type="button" id="calcClose" class="btn ghost icon" title="إغلاق" aria-label="إغلاق">×</button></div>
+      <div id="calcForm" class="calc-form"></div>
+      <div id="calcOut" class="calc-out" aria-live="polite"></div>
+      <button type="button" id="calcApply" class="btn primary calc-apply"></button>
+    </dialog>
+
     <div id="toast" class="toast" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

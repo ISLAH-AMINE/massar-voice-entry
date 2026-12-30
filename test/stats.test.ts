@@ -11,7 +11,8 @@ import {
   median,
   passRate,
   pctLabel,
-  studentAverage,
+  globalScore,
+  round2,
   type Entry,
 } from '../src/stats';
 
@@ -119,8 +120,21 @@ describe('class and global summaries', () => {
     expect(globalSummary([])).toEqual({ done: 0, expected: 0, pct: 0 });
   });
 
-  it('student average ignores empty and absent', () => {
-    expect(studentAverage([v(12), v(null), v(5, true), v(16)])).toBe(14);
-    expect(studentAverage([v(null), v(null, true)])).toBeNull();
+  it('global score: (average of the فروض × 3 + activities) / 4', () => {
+    expect(globalScore([v(12), v(14), v(16)], [v(18)])).toEqual({ value: 15, partial: false });
+    expect(globalScore([v(20), v(20), v(20)], [v(20)]).value).toBe(20);
+    expect(globalScore([v(10), v(13), v(14)], [v(12.75)]).value).toBe(12.44); // 12.4375
+  });
+  it('global score uses the فروض entered so far; absents are left out', () => {
+    expect(globalScore([v(12), v(16), v(null)], [v(18)])).toEqual({ value: 15, partial: false });
+    expect(globalScore([v(12), v(5, true), v(16)], [v(18)]).value).toBe(15);
+  });
+  it('global score is partial without activities or without any فرض', () => {
+    expect(globalScore([v(12), v(13)], [v(null)])).toEqual({ value: 12.5, partial: true });
+    expect(globalScore([v(null)], [v(17)])).toEqual({ value: 17, partial: true });
+    expect(globalScore([v(null)], [v(null)])).toEqual({ value: null, partial: false });
+  });
+  it('round2: normal rounding, not to a quarter', () => {
+    expect([12.543, 12.45, 12.875, 12.125, 1.005, 12.5].map(round2)).toEqual([12.54, 12.45, 12.88, 12.13, 1.01, 12.5]);
   });
 });

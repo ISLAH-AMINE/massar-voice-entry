@@ -111,9 +111,22 @@ export function level(pct: number): 'low' | 'mid' | 'full' {
   return pct < 50 ? 'low' : 'mid';
 }
 
-/** A student's average over the exams they have a score in (absents and empty cells left out). */
-export function studentAverage(entries: Entry[]): number | null {
-  return average(scoredValues(entries));
+/** Normal rounding to 2 decimals: 12.543 → 12.54, 12.875 → 12.88 (never to a quarter). */
+export function round2(v: number): number {
+  return Math.round((v + 1e-9) * 100) / 100;
+}
+
+/**
+ * A student's global score: (average of the فروض × 3 + الأنشطة × 1) / 4, rounded to 2 decimals.
+ * Uses the فروض entered so far. `partial`: the فروض or the activities are missing, so it is
+ * only what exists for now.
+ */
+export function globalScore(fards: Entry[], activities: Entry[]): { value: number | null; partial: boolean } {
+  const f = average(scoredValues(fards));
+  const a = average(scoredValues(activities));
+  if (f !== null && a !== null) return { value: round2((f * 3 + a) / 4), partial: false };
+  const only = f ?? a;
+  return { value: only === null ? null : round2(only), partial: only !== null };
 }
 
 /** Rounded percentage for display: 82.4 → 82, but 99.6 stays 99 (never shows 100 % unless complete). */

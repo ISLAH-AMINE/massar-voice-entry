@@ -13,7 +13,8 @@ import { searchAll, type Hit } from './match/globalSearch';
 import { matchCommand, endsWithRestart, COMMAND_WORDS, type Command } from './voice/commands';
 import qrcode from 'qrcode-generator';
 import { classSummary, globalSummary, type Entry } from './stats';
-import { overviewHtml, detailsHtml, type ViewClass, type TableSort } from './statsView';
+import { calcColumn, calcReady, type CalcSpec } from './calc';
+import { overviewHtml, detailsHtml, calcFormHtml, calcPreviewHtml, type ViewClass, type TableSort } from './statsView';
 import { SyncEngine, type SyncHost } from './sync/engine';
 import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
 import { firebaseConfig } from './sync/config';
@@ -38,6 +39,7 @@ interface UndoEntry {
   classId: string;
   ref: string;
   prev: number | null | undefined; // undefined = cell had no edit before
+  batch?: string; // changed together («🧮 حساب»): undone together
 }
 
 const S = {
@@ -66,7 +68,7 @@ const S = {
   voiceDebug: readPref('voiceDebug') === '1' || /[?&]debug\b/.test(location.search), // 🐞 raw engine events on screen
   showAll: false, // false = students who already have a score (this exam) are hidden and can't be called by voice
   typeScore: readPref('typeScore') !== '0', // say the name, type the score on the number pad (default)
-  pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean } | null,
+  pad: null as { classId: string; examCol: string; student: Student; text: string; paused: boolean; stats?: boolean; fresh?: boolean } | null, // stats: a cell of the dashboard table; fresh: the first digit replaces the old score
   found: null as { classId: string; col: string; row: number } | null, // opened from 🔎: shown (while selected) even if already scored
   pending: null as Pending | null, // voice entry waiting for auto-commit / confirmation
   heard: [] as { text: string; outcome: string; cls: string }[], // recent utterances (newest first)
@@ -79,6 +81,12 @@ const el = {
   openBtn: $('openBtn'),
   syncBtn: $<HTMLButtonElement>('syncBtn'),
   statsBtn: $<HTMLButtonElement>('statsBtn'),
+  calcDlg: $<HTMLDialogElement>('calcDlg'),
+  calcTitle: $('calcTitle'),
+  calcClose: $<HTMLButtonElement>('calcClose'),
+  calcForm: $('calcForm'),
+  calcOut: $('calcOut'),
+  calcApply: $<HTMLButtonElement>('calcApply'),
   findBtn: $<HTMLButtonElement>('findBtn'),
   findDlg: $<HTMLDialogElement>('findDlg'),
   findInput: $<HTMLInputElement>('findInput'),
@@ -280,9 +288,36 @@ function setEdit(c: ClassState, st: Student, col: string, value: number | null |
   scrollToRow(st.row);
 }
 
-function undo() {
+/** Write several cells of a class at once, without moving the page (dashboard edits, «🧮 حساب», undo). */
+function writeCells(c: ClassState, cells: { ref: string; value: number | null | undefined }[]) {
+  for (const { ref, value } of cells) {
+    const row = +ref.replace(/^[A-Z]+/, '');
+    const col = ref.replace(/\d+$/, '');
+    if (value === undefined || value === c.parsed.students.find((s) => s.row === row)?.scores[col]) delete c.edits[ref];
+    else c.edits[ref] = value;
+  }
+  c.dirty = true;
+  sync?.localChange(c, cells.map((x) => x.ref));
+  save();
+  render();
+}
+
+/** Undo of a whole «🧮 حساب», or of any change while the dashboard is open (stays on the dashboard). */
+function undoCells(u: UndoEntry): void {
+  const list = [u];
+  while (u.batch && S.undo.at(-1)?.batch === u.batch) list.push(S.undo.pop()!);
+  const c = S.classes.find((x) => x.id === u.classId);
+  if (!c) return undo();
+  writeCells(c, list.map((x) => ({ ref: x.ref, value: x.prev })));
+  const st = c.parsed.students.find((s) => u.ref.replace(/^[A-Z]+/, '') === String(s.row));
+  const what = list.length > 1 ? `${list.length} نقطة` : `${st?.name ?? ''} → ${(st && fmt(current(c, st, u.ref.replace(/\d+$/, '')))) || 'فارغ'}`;
+  toast(`↶ ${c.parsed.className}: ${what}`);
+}
+
+function undo(): void {
   const u = S.undo.pop();
   if (!u) return toast('لا شيء للتراجع');
+  if (u.batch || S.stats) return undoCells(u);
   const c = S.classes.find((x) => x.id === u.classId);
   const row = +u.ref.replace(/^[A-Z]+/, '');
   const col = u.ref.replace(/\d+$/, '');
@@ -561,6 +596,7 @@ function closePad(resume = true) {
   if (!p) return;
   S.pad = null;
   renderPad();
+  if (p.stats) return S.stats ? renderStats() : undefined;
   if (!usePad()) renderTable(); // the cell goes back to showing the score
   if (p.paused && resume && recognizer && !S.ptt) {
     void recognizer.start(); // listen again for the next name
@@ -584,6 +620,8 @@ function padKey(k: string) {
   if (!p) return;
   pausePadListening();
   let t = p.text;
+  if (p.fresh && /^[\d.]$/.test(k)) t = ''; // typing replaces the old score; ⌫ and .25 change it
+  p.fresh = false;
   if (k === 'back') t = t.slice(0, -1);
   else if (k === 'clear') t = '';
   else if (k === '.') {
@@ -601,6 +639,7 @@ function padKey(k: string) {
 async function padSubmit() {
   const p = S.pad;
   if (!p) return;
+  if (p.stats) return void commitStatsCell(true);
   if (!p.text) return toast('اكتب النقطة', true);
   const value = Number(p.text);
   const check = checkScore(value);
@@ -638,15 +677,15 @@ function renderPad(error = '') {
   const msg = error || (check && !check.ok ? check.error : '');
   const key = (k: string, label = k, cls = '') => `<button type="button" class="key ${cls}" data-key="${k}">${label}</button>`;
   el.pad.hidden = false;
-  const ok = !!p.text && !!check?.ok;
+  const ok = p.stats ? !p.text || value === old || !!check?.ok : !!p.text && !!check?.ok; // dashboard: empty = clear the score
   // docked like the phone's keyboard: digits left→right, quarters and ✓ on the side
   el.pad.innerHTML = `
     <div class="pad-head">
       <div class="pad-name"><b>${esc(p.student.name)}</b>${old !== null ? ` <span class="muted mono">(${fmt(old)})</span>` : ''}</div>
-      <div class="pad-display mono ${msg ? 'bad' : ''}">${p.text ? esc(p.text) : '<span class="muted">—</span>'}<span class="pad-max muted">/20</span></div>
+      <div class="pad-display mono ${msg && !ok ? 'bad' : ''}">${p.text ? esc(p.text) : '<span class="muted">—</span>'}<span class="pad-max muted">/20</span></div>
       <button type="button" class="btn ghost icon" data-key="close" title="إغلاق (Esc)">✕</button>
     </div>
-    <div class="pad-msg ${msg ? 'err' : 'muted'}">${msg ? esc(msg) : p.paused ? '⏸ الاستماع متوقف أثناء الكتابة — يعود بعد ✓' : 'قل اسماً آخر لتغيير التلميذ، أو اكتب النقطة'}</div>
+    <div class="pad-msg ${msg && !ok ? 'err' : 'muted'}">${msg && !ok ? esc(msg) : p.stats ? `${esc(shortExamLabel(c?.parsed.exams.find((e) => e.col === p.examCol)?.label ?? ''))} — C ثم ✓ لحذف النقطة` : p.paused ? '⏸ الاستماع متوقف أثناء الكتابة — يعود بعد ✓' : 'قل اسماً آخر لتغيير التلميذ، أو اكتب النقطة'}</div>
     <div class="pad-grid" dir="ltr">
       ${key('1')}${key('2')}${key('3')}${key('.25', '.25', 'frac')}${key('back', '⌫', 'alt')}
       ${key('4')}${key('5')}${key('6')}${key('.5', '.5', 'frac')}<button type="button" class="key ok" data-key="ok" ${ok ? '' : 'disabled'} title="تسجيل ${ok ? fmt(value) : ''}">✓</button>
@@ -1337,12 +1376,145 @@ function renderStats() {
   if (st.classId && !cls) st.classId = null; // class closed meanwhile
   if (cls && !cls.exams.some((e) => e.col === st.col)) st.col = cls.exams[0].col;
   const keepScroll = el.stats.querySelector('.st-table-wrap')?.scrollLeft;
+  const p = S.pad?.stats && S.pad.classId === st.classId ? S.pad : null;
+  const edit = p && { row: p.student.row, col: p.examCol, text: p.text, input: !usePad() };
   el.stats.innerHTML = cls
-    ? detailsHtml(cls, st.col, st.sort)
+    ? detailsHtml(cls, st.col, st.sort, edit, S.undo.length > 0)
     : overviewHtml(views, globalSummary(views.map((v) => v.summary)), S.statsOrder || S.examCol, S.examCol);
   const wrap = el.stats.querySelector('.st-table-wrap');
   if (wrap && keepScroll != null) wrap.scrollLeft = keepScroll;
+  if (cls && el.calcDlg.open) renderCalcOut(); // a score came from the other device meanwhile
+  const input = el.stats.querySelector<HTMLInputElement>('#statsCell');
+  if (input) {
+    input.focus({ preventScroll: true });
+    if (p?.fresh) input.select();
+    else input.setSelectionRange(input.value.length, input.value.length);
+  }
 }
+
+// ---------- dashboard table: change a score in place ----------
+function openStatsCell(col: string, row: number) {
+  const c = S.classes.find((x) => x.id === S.stats?.classId);
+  const st = c?.parsed.students.find((s) => s.row === row);
+  if (!c || !st) return;
+  const old = current(c, st, col);
+  S.pad = { classId: c.id, examCol: col, student: st, text: old === null ? '' : String(old), paused: false, stats: true, fresh: true };
+  renderStats();
+  renderPad();
+  // keep the row between the sticky exam tabs and the number pad
+  const td = el.stats.querySelector<HTMLElement>('td.editing');
+  if (!td) return;
+  const r = td.getBoundingClientRect();
+  const bottom = (el.pad.hidden ? window.innerHeight : el.pad.getBoundingClientRect().top) - 12;
+  const top = 120;
+  if (r.bottom > bottom) window.scrollBy(0, r.bottom - bottom);
+  else if (r.top < top) window.scrollBy(0, r.top - top);
+}
+
+/** Save the cell being typed. `strict`: stay on it when the score is not valid (✓ / Enter); otherwise drop it with a message. */
+function commitStatsCell(strict = false): boolean {
+  const p = S.pad;
+  if (!p?.stats) return true;
+  const c = S.classes.find((x) => x.id === p.classId);
+  if (!c) {
+    closePad(false);
+    return true;
+  }
+  const old = current(c, p.student, p.examCol);
+  const value = p.text === '' ? null : Number(p.text);
+  if (value !== old) {
+    const check = value === null ? null : checkScore(value);
+    if (check && !check.ok) {
+      toast(check.error, true);
+      if (strict) return false;
+      closePad(false);
+      return true;
+    }
+    const ref = p.examCol + p.student.row;
+    S.undo.push({ classId: c.id, ref, prev: ref in c.edits ? c.edits[ref] : undefined });
+    S.pad = null;
+    renderPad();
+    writeCells(c, [{ ref, value }]);
+    toast(`✓ ${p.student.name} → ${fmt(value) || 'فارغ'}`);
+  } else closePad(false);
+  return true;
+}
+
+// ---------- «🧮 حساب»: fill an exam column from others ----------
+let calc: (CalcSpec & { classId: string; pointsText: string }) | null = null;
+const calcView = () => {
+  const c = S.classes.find((x) => x.id === calc?.classId);
+  return c && viewClass(c);
+};
+
+function openCalc() {
+  const c = S.classes.find((x) => x.id === S.stats?.classId);
+  if (!c) return;
+  const v = viewClass(c);
+  const fards = v.exams.filter((e) => e.isFard).map((e) => e.col);
+  calc = { classId: c.id, fn: 'avg', src: fards.slice(0, 2), dst: fards[2] ?? '', points: 0, pointsText: '', overwrite: false };
+  el.calcTitle.textContent = `🧮 حساب — ${v.name}`;
+  renderCalc();
+  el.calcDlg.showModal();
+}
+function renderCalc() {
+  const v = calcView();
+  if (!v || !calc) return;
+  el.calcForm.innerHTML = calcFormHtml(v, calc, calc.pointsText);
+  renderCalcOut();
+}
+function renderCalcOut() {
+  const v = calcView();
+  if (!v || !calc) return;
+  const keep = el.calcOut.querySelector('.calc-list')?.scrollTop ?? 0;
+  const { html, writes } = calcPreviewHtml(v, calc);
+  el.calcOut.innerHTML = html;
+  el.calcOut.querySelector('.calc-list')?.scrollTo(0, keep);
+  el.calcApply.disabled = !writes;
+  el.calcApply.textContent = writes ? `✓ كتابة ${writes} نقطة` : 'لا شيء للكتابة';
+}
+function applyCalc() {
+  const c = S.classes.find((x) => x.id === calc?.classId);
+  if (!c || !calc || !calcReady(calc)) return;
+  const dst = calc.dst;
+  const rows = calcColumn(c.parsed.students.map((st) => ({ row: st.row, score: (col) => current(c, st, col) })), calc);
+  const cells = rows.filter((r) => r.status === 'write' || r.status === 'replace').map((r) => ({ ref: dst + r.row, value: r.value }));
+  if (!cells.length) return;
+  const batch = Date.now().toString(36);
+  for (const { ref } of cells) S.undo.push({ classId: c.id, ref, prev: ref in c.edits ? c.edits[ref] : undefined, batch });
+  el.calcDlg.close();
+  writeCells(c, cells);
+  toast(`✓ كُتبت ${cells.length} نقطة — «↶ تراجع» يلغيها كلها`);
+}
+
+el.calcClose.addEventListener('click', () => el.calcDlg.close());
+el.calcApply.addEventListener('click', applyCalc);
+el.calcDlg.addEventListener('click', (e) => {
+  if (e.target === el.calcDlg) return el.calcDlg.close(); // backdrop
+  const d = (e.target as HTMLElement).closest<HTMLElement>('[data-calc-fn],[data-calc-src],[data-calc-dst]')?.dataset;
+  if (!d || !calc) return;
+  if (d.calcFn) {
+    calc.fn = d.calcFn as CalcSpec['fn'];
+    if (calc.fn === 'add') calc.src = calc.src.slice(0, 1);
+  } else if (d.calcSrc) {
+    const col = d.calcSrc;
+    if (calc.fn === 'add') calc.src = [col];
+    else calc.src = calc.src.includes(col) ? calc.src.filter((x) => x !== col) : calcView()!.exams.map((x) => x.col).filter((x) => x === col || calc!.src.includes(x));
+  } else if (d.calcDst) calc.dst = d.calcDst;
+  renderCalc();
+});
+el.calcForm.addEventListener('input', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (!calc) return;
+  if (t.id === 'calcOverwrite') calc.overwrite = t.checked;
+  else if (t.id === 'calcPoints') {
+    const v = cellText(t.value);
+    if (v !== t.value) t.value = v;
+    calc.pointsText = v;
+    calc.points = Number(v) || 0;
+  }
+  renderCalcOut();
+});
 
 // The phone's back button goes back inside the dashboard: overview = 1 history entry, class details = 2.
 // Entries are tagged with this page load's id: after a reload on the dashboard, its old entries mean nothing.
@@ -1352,7 +1524,7 @@ const navId = Math.random().toString(36).slice(2);
 if ((history.state as { stats?: number } | null)?.stats) history.replaceState(null, '');
 function openStats(classId: string | null = null) {
   closePad(false);
-  if (recognizer?.listening) recognizer.stop(); // the dashboard is read-only
+  if (recognizer?.listening) recognizer.stop(); // scores are only typed here, never spoken
   if (!S.stats) {
     S.stats = { classId: null, col: S.examCol, sort: { key: 'num', dir: 1 } };
     history.pushState({ stats: 1, navId }, '');
@@ -1372,6 +1544,7 @@ function openStats(classId: string | null = null) {
 /** Leave the dashboard (rewinding its history entries), then run `then`. */
 function leaveStats(then?: () => void) {
   if (!S.stats) return then?.();
+  commitStatsCell();
   afterStatsClose = then ?? null;
   if (statsDepth > 0) history.go(-statsDepth);
   else finishLeaveStats();
@@ -1387,6 +1560,8 @@ function finishLeaveStats() {
 }
 window.addEventListener('popstate', (e) => {
   if (!S.stats) return;
+  if (el.calcDlg.open) el.calcDlg.close();
+  commitStatsCell();
   const s = e.state as { stats?: number; navId?: string } | null;
   const level = s?.navId === navId ? s.stats ?? 0 : 0;
   if (level >= 2) return; // forward again into a class: keep what is shown
@@ -1433,6 +1608,7 @@ function openFind() {
   if (!S.classes.length || el.findDlg.open) return;
   findResume = !S.ptt && !!(recognizer?.listening || S.pad?.paused);
   flushPending();
+  commitStatsCell();
   closePad(false);
   closePick();
   closeTeach();
@@ -1569,9 +1745,20 @@ el.findMic.addEventListener('click', () => {
 
 el.statsBtn.addEventListener('click', () => (S.stats ? leaveStats() : openStats()));
 el.stats.addEventListener('click', (e) => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort],[data-stats-order]');
-  if (!t || !S.stats) return;
+  if ((e.target as HTMLElement).id === 'statsCell') return; // moving the caret
+  const t = (e.target as HTMLElement).closest<HTMLElement>(
+    '[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort],[data-stats-order],[data-stats-cell],[data-stats-calc],[data-stats-undo]',
+  );
+  if (!S.stats) return;
+  commitStatsCell(); // anywhere else: the score being typed is saved first
+  if (!t) return;
   const d = t.dataset;
+  if (d.statsCell) {
+    const [col, row] = d.statsCell.split(':');
+    return openStatsCell(col, +row);
+  }
+  if (d.statsCalc !== undefined) return openCalc();
+  if (d.statsUndo !== undefined) return undo();
   if (d.statsOrder) {
     S.statsOrder = d.statsOrder;
     writePref('statsOrder', S.statsOrder);
@@ -1590,6 +1777,34 @@ el.stats.addEventListener('click', (e) => {
     S.stats.sort = s.key === d.statsSort ? { key: s.key, dir: (s.dir === 1 ? -1 : 1) as 1 | -1 } : { key: d.statsSort, dir: d.statsSort === 'num' || d.statsSort === 'name' ? 1 : -1 };
     renderStats();
   }
+});
+
+// computer: typing in a cell of the dashboard table (Enter = save and go to the next student)
+el.stats.addEventListener('input', (e) => {
+  const input = e.target as HTMLInputElement;
+  if (input.id !== 'statsCell' || !S.pad?.stats) return;
+  const t = cellText(input.value);
+  if (t !== input.value) input.value = t;
+  S.pad.text = t;
+  S.pad.fresh = false;
+});
+el.stats.addEventListener('keydown', (e) => {
+  const p = S.pad;
+  if ((e.target as HTMLElement).id !== 'statsCell' || !p?.stats) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    return closePad(false);
+  }
+  if (e.key !== 'Enter' && e.key !== 'Tab') return;
+  e.preventDefault();
+  // Enter: next student; Tab: next exam (Shift = back), in the order shown before saving
+  const cells = [...el.stats.querySelectorAll<HTMLElement>('[data-stats-cell]')].map((x) => x.dataset.statsCell!);
+  const here = `${p.examCol}:${p.student.row}`;
+  const lane = e.key === 'Enter' ? cells.filter((x) => x.startsWith(p.examCol + ':')) : cells;
+  const next = lane[lane.indexOf(here) + (e.shiftKey ? -1 : 1)];
+  if (!commitStatsCell(true) || !next) return;
+  const [col, row] = next.split(':');
+  openStatsCell(col, +row);
 });
 
 function renderTabs() {
@@ -1635,7 +1850,7 @@ function renderTable() {
     exams.map((e) => `<th class="${e.col === S.examCol ? 'active-col' : 'other-col'}" style="text-align:center">${esc(e.label)}</th>`).join('') +
     '</tr>';
   // computer + «name by voice»: the found student's cell is where the score is typed
-  const p = S.pad && !usePad() && S.pad.classId === c.id ? S.pad : null;
+  const p = S.pad && !S.pad.stats && !usePad() && S.pad.classId === c.id ? S.pad : null;
   const f = S.found?.classId === c.id && S.found.col === S.examCol && S.found.row === S.selRow ? S.found : null;
   const rows = c.parsed.students.map((st, i) => ({ st, i })).filter(({ st }) => !isDone(c, st) || st.row === p?.student.row || st.row === f?.row);
   el.tbody.innerHTML = rows.length
@@ -2050,6 +2265,7 @@ window.addEventListener(
     if (el.confirm.open || el.syncDlg.open || el.findDlg.open || typingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     const digitKey = e.key.length === 1 && /[0-9٠-٩.,]/.test(e.key);
     if (!S.pad) {
+      if (S.stats) return;
       // typed a digit while the name is still being heard: open that student's cell with the digit in it
       const c = active();
       const st = liveRow != null ? c?.parsed.students.find((s) => s.row === liveRow) : undefined;
@@ -2060,7 +2276,7 @@ window.addEventListener(
       return;
     }
     if (!usePad()) {
-      const input = el.tbody.querySelector<HTMLInputElement>('#cellInput');
+      const input = document.querySelector<HTMLInputElement>(S.pad.stats ? '#statsCell' : '#cellInput');
       if (digitKey && input) input.focus(); // the key lands in the cell
       else if (e.key === 'Escape') closePad();
       return;

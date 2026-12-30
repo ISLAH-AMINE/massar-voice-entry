@@ -6,8 +6,12 @@
  *   data-stats-exam="<col>"   pick the exam
  *   data-stats-missing="<row>" enter this student's score
  *   data-stats-sort="<key>"   sort the student table
+ *   data-stats-cell="<col>:<row>" edit this score
+ *   data-stats-calc           open «🧮 حساب»
+ *   data-stats-undo           undo the last change
  */
-import { BANDS, PASS_MARK, level, pctLabel, studentAverage, type ClassSummary, type Entry, type ExamStats } from './stats';
+import { BANDS, PASS_MARK, globalScore, level, pctLabel, round2, type ClassSummary, type Entry, type ExamStats } from './stats';
+import { calcColumn, calcReady, type CalcSpec } from './calc';
 
 export interface ViewExam {
   col: string;
@@ -35,7 +39,7 @@ export interface TableSort {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const f2 = (v: number | null) => (v == null ? '—' : v.toFixed(2));
+const f2 = (v: number | null) => (v == null ? '—' : round2(v).toFixed(2));
 const num = (s: string | number) => `<bdi class="num">${s}</bdi>`; // Western digits, isolated from the RTL text
 
 /** One labelled progress bar: colour + % + ✓ (never colour alone). */
@@ -248,15 +252,30 @@ function progression(c: ViewClass): string {
   return `<svg class="st-prog" viewBox="0 0 ${W} ${H + 10}" role="img" aria-label="تطور معدل القسم" dir="ltr">${grid}${line}${dots}</svg>${trend}`;
 }
 
-function cell(e: Entry | undefined): string {
-  if (e?.absent) return `<td class="abs" title="غائب">غ</td>`;
-  const v = e?.value ?? null;
-  if (v == null) return `<td class="empty" title="بدون نقطة">—</td>`;
-  return `<td class="${v < PASS_MARK ? 'lo' : v >= 14 ? 'hi' : ''}">${v.toFixed(2)}</td>`;
+/** The score being changed in the table. */
+export interface CellEdit {
+  row: number;
+  col: string;
+  text: string;
+  /** computer: typed in the cell itself; phone: on the number pad (the cell is only marked) */
+  input: boolean;
 }
 
-function table(c: ViewClass, sort: TableSort): string {
-  const avgOf = (s: ViewStudent) => studentAverage(c.exams.map((e) => s.entries[e.col]));
+function cell(e: Entry | undefined, col: string, row: number, edit?: CellEdit): string {
+  if (e?.absent) return `<td class="abs" title="غائب">غ</td>`;
+  const v = e?.value ?? null;
+  const at = `data-stats-cell="${esc(col)}:${row}"`;
+  if (edit?.input)
+    return `<td class="editing" ${at}><input id="statsCell" inputmode="decimal" autocomplete="off" dir="ltr" aria-label="النقطة" value="${esc(edit.text)}" /></td>`;
+  const on = edit ? ' editing' : '';
+  if (v == null) return `<td class="empty${on}" ${at} title="اضغط لإدخال النقطة">—</td>`;
+  return `<td class="${v < PASS_MARK ? 'lo' : v >= 14 ? 'hi' : ''}${on}" ${at} title="اضغط لتغيير النقطة">${v.toFixed(2)}</td>`;
+}
+
+function table(c: ViewClass, sort: TableSort, edit?: CellEdit | null, canUndo = false): string {
+  const entriesOf = (s: ViewStudent, fard: boolean) => c.exams.filter((e) => e.isFard === fard).map((e) => s.entries[e.col]);
+  const scoreOf = (s: ViewStudent) => globalScore(entriesOf(s, true), entriesOf(s, false));
+  const avgOf = (s: ViewStudent) => scoreOf(s).value;
   const key = (s: ViewStudent): number | string | null => {
     if (sort.key === 'num') return s.num;
     if (sort.key === 'name') return s.name;
@@ -280,15 +299,73 @@ function table(c: ViewClass, sort: TableSort): string {
   const head = `<tr>${th('num', '#')}${th('name', 'الاسم', 'name')}${c.exams.map((e) => th(e.col, e.short)).join('')}${th('avg', 'المعدل')}</tr>`;
   const body = rows
     .map((s) => {
-      const a = avgOf(s);
-      return `<tr><td class="n">${s.num}</td><td class="name">${esc(s.name)}</td>${c.exams.map((e) => cell(s.entries[e.col])).join('')}<td class="avg ${a == null ? 'empty' : a < PASS_MARK ? 'lo' : a >= 14 ? 'hi' : ''}">${a == null ? '—' : a.toFixed(2)}</td></tr>`;
+      const { value: a, partial } = scoreOf(s);
+      return `<tr><td class="n">${s.num}</td><td class="name">${esc(s.name)}</td>${c.exams
+        .map((e) => cell(s.entries[e.col], e.col, s.row, edit?.row === s.row && edit.col === e.col ? edit : undefined))
+        .join('')}<td class="avg ${a == null ? 'empty' : partial ? 'tmp' : a < PASS_MARK ? 'lo' : a >= 14 ? 'hi' : ''}"${partial ? ' title="مؤقت: تنقص الأنشطة أو الفروض"' : ''}>${f2(a)}</td></tr>`;
     })
     .join('');
-  return `<div class="st-table-wrap"><table class="st-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>
-  <p class="st-legend"><span class="lo">أقل من 10</span><span class="hi">14 فما فوق</span><span class="empty">— بدون نقطة</span></p>`;
+  return `<div class="st-tools">
+    <button type="button" class="btn ghost" data-stats-calc>🧮 حساب</button>
+    <button type="button" class="btn ghost" data-stats-undo ${canUndo ? '' : 'disabled'}>↶ تراجع</button>
+  </div>
+  <p class="st-sub st-edit-hint">اضغط على أي نقطة لتغييرها</p>
+  <div class="st-table-wrap"><table class="st-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>
+  <p class="st-legend"><span class="lo">أقل من 10</span><span class="hi">14 فما فوق</span><span class="empty">— بدون نقطة</span><span class="tmp">معدل مؤقت (تنقص الأنشطة أو الفروض)</span></p>
+  <p class="st-sub st-formula">المعدل = (معدل الفروض × 3 + الأنشطة) ÷ 4</p>`;
 }
 
-export function detailsHtml(c: ViewClass, col: string, sort: TableSort): string {
+// ---------- «🧮 حساب»: fill a column from others ----------
+const FN_LABEL = { avg: 'المعدل', max: 'أعلى نقطة', add: 'زيادة نقط' } as const;
+
+/** What to compute (choices). */
+export function calcFormHtml(c: ViewClass, s: CalcSpec, pointsText: string): string {
+  const opt = (attr: string, on: boolean, label: string) => `<button type="button" class="${on ? 'active' : ''}" aria-pressed="${on}" ${attr}>${esc(label)}</button>`;
+  return `<div class="calc-row"><span>الحساب</span><div class="st-order-opts">${(['avg', 'max', 'add'] as const).map((f) => opt(`data-calc-fn="${f}"`, s.fn === f, FN_LABEL[f])).join('')}</div></div>
+  <div class="calc-row"><span>من</span><div class="st-order-opts">${c.exams.map((e) => opt(`data-calc-src="${esc(e.col)}"`, s.src.includes(e.col), e.short)).join('')}</div></div>
+  ${s.fn === 'add' ? `<label class="calc-row"><span>عدد النقط</span><input id="calcPoints" inputmode="decimal" autocomplete="off" dir="ltr" value="${esc(pointsText)}" placeholder="1" /></label>` : ''}
+  <div class="calc-row"><span>النتيجة في</span><div class="st-order-opts">${c.exams.map((e) => opt(`data-calc-dst="${esc(e.col)}"`, s.dst === e.col, e.short)).join('')}</div></div>
+  <label class="calc-check"><input type="checkbox" id="calcOverwrite" ${s.overwrite ? 'checked' : ''} /> استبدال النقط الموجودة في هذا العمود</label>`;
+}
+
+/** Every student's result, before anything is written. */
+export function calcPreviewHtml(c: ViewClass, s: CalcSpec): { html: string; writes: number } {
+  if (!calcReady(s))
+    return { html: `<p class="st-sub">${s.fn === 'add' ? 'اختر الفرض واكتب عدد النقط' : 'اختر فرضين على الأقل'}</p>`, writes: 0 };
+  const name = (col: string) => esc(c.exams.find((e) => e.col === col)?.short ?? col);
+  const formula =
+    s.fn === 'avg' ? `(${s.src.map(name).join(' + ')}) ÷ ${s.src.length}` : s.fn === 'max' ? `الأعلى بين ${s.src.map(name).join(' و ')}` : `${name(s.src[0])} + ${s.points}`;
+  const rows = calcColumn(
+    c.students.map((st) => ({ row: st.row, score: (col: string) => (st.entries[col]?.absent ? null : st.entries[col]?.value ?? null) })),
+    s,
+  );
+  const n = (k: string) => rows.filter((r) => r.status === k).length;
+  const writes = n('write') + n('replace');
+  const parts = [
+    `ستُكتب ${num(writes)}`,
+    n('replace') ? `منها ${num(n('replace'))} تستبدل نقطة موجودة` : '',
+    n('kept') ? `${num(n('kept'))} عندهم نقطة ولن تتغير` : '',
+    n('same') ? `${num(n('same'))} بنفس النتيجة` : '',
+    n('missing') ? `${num(n('missing'))} بدون نتيجة (تنقصهم نقطة)` : '',
+  ].filter(Boolean);
+  const list = rows
+    .map((r, i) => {
+      const st = c.students[i];
+      const res =
+        r.status === 'missing'
+          ? '<em>تنقص نقطة</em>'
+          : r.status === 'write'
+            ? `<b>${num(f2(r.value))}</b>`
+            : r.status === 'replace'
+              ? `${num(`<s>${f2(r.old)}</s>`)} ← <b>${num(f2(r.value))}</b>`
+              : `<em>${r.status === 'same' ? 'نفس النقطة' : 'تبقى'} ${num(f2(r.old))}</em>`;
+      return `<li class="${r.status}"><span class="n">${num(st.num)}</span><span class="calc-name">${esc(st.name)}</span><span>${res}</span></li>`;
+    })
+    .join('');
+  return { html: `<p class="calc-formula">${name(s.dst)} = ${formula}</p><p class="st-sub">${parts.join(' · ')}</p><ol class="calc-list">${list}</ol>`, writes };
+}
+
+export function detailsHtml(c: ViewClass, col: string, sort: TableSort, edit?: CellEdit | null, canUndo = false): string {
   const exam = c.exams.find((e) => e.col === col) ?? c.exams[0];
   const s = c.summary.exams[exam.col];
   const missing = c.students.filter((st) => {
@@ -344,6 +421,6 @@ export function detailsHtml(c: ViewClass, col: string, sort: TableSort): string 
 
     <h3 class="st-section">كل الفروض</h3>
     <section class="st-card"><h3>تطور معدل القسم</h3>${progression(c)}</section>
-    <section class="st-card st-card-table"><h3>النقط حسب التلميذ</h3>${table(c, sort)}</section>
+    <section class="st-card st-card-table"><h3>النقط حسب التلميذ</h3>${table(c, sort, edit, canUndo)}</section>
   </div>`;
 }

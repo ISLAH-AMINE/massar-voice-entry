@@ -77,7 +77,7 @@ first exam with their score highlighted, even when students who already have a s
 search is open, nothing you say can enter a score.
 
 ### 📊 الإحصائيات (statistics)
-Tap **📊 الإحصائيات** in the header (shown once a class is open). Read-only, computed live from every open
+Tap **📊 الإحصائيات** in the header (shown once a class is open). Computed live from every open
 or synced class, and updated after every entry.
 - **Overview:** one ring for all entries (classes × 4 columns), then one card per class with a bar per exam
   (`31/38 · 82%`; red < 50 %, orange 50–99 %, green ✓ at 100 %) and the number of students with 10 or more in each فرض.
@@ -85,7 +85,14 @@ or synced class, and updated after every entry.
 - **Class details:** exam tabs; progress and the list of students without a score (tap one → straight to
   entering their score); completion and success rate (≥ 10) side by side; average, median, highest, lowest and absents; the score
   distribution (0–5 … 16–20); top 5 and students under 10; the class average from فرض 1 → 2 → 3; a sortable
-  table of every student's scores and average (red < 10, green ≥ 14, empty cells hatched).
+  table of every student's scores and global score (red < 10, green ≥ 14, empty cells hatched).
+- **Global score (المعدل):** (average of the فروض × 3 + الأنشطة) / 4, with normal rounding to 2 decimals. It uses the
+  فروض entered so far; without الأنشطة (or without any فرض) it is shown in grey as temporary. Not written to Excel.
+- **Change a score:** tap it in the table (number pad on a phone; in the cell on a computer, where Enter saves and
+  goes to the next student). Empty = clear. «↶ تراجع» undoes.
+- **🧮 حساب:** fill one column from others: average, highest score, or bonus points. Every result is shown before
+  anything is written; students missing a score are skipped; existing scores are kept unless you choose to replace
+  them. Results get normal rounding to 2 decimals (not to 0.25). One «↶ تراجع» undoes the whole calculation.
 - The phone's back button goes back inside the dashboard.
 - "Done" = a score or an absence; absents are left out of averages. The app doesn't read or mark absences
   in Massar files yet, so the absents tile shows 0 for now.
