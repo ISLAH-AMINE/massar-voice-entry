@@ -102,6 +102,15 @@ export function applyValue(c: SyncClass, ref: string, v: number | null): boolean
   return true;
 }
 
+/**
+ * When this cell last changed here (0 = never). A time kept for the «done» mark without the mark
+ * itself comes from an older version of the app, which could not store it: it doesn't count.
+ */
+function timeOf(c: SyncClass, ref: string): number {
+  if (ref === DONE && c.done === undefined) return 0;
+  return c.times?.[ref] ?? (ref in c.edits ? 1 : 0);
+}
+
 /** Remember when these cells changed. Used linked or not: the times decide which score is newer. */
 export function stampTimes(c: SyncClass, refs: string[], now: number) {
   c.times = { ...(c.times ?? {}) };
@@ -320,7 +329,8 @@ export class SyncEngine {
       if (baseline(c, ref) === undefined) continue; // not a score cell here
       const rec = recs.get(ref);
       const mine = effective(c, ref);
-      const mt = c.times?.[ref] ?? (ref in c.edits ? 1 : 0);
+      const mt = timeOf(c, ref);
+      if (ref === DONE && !mt && !rec) continue; // never marked anywhere
       if (!rec && !full) {
         keep(ref, Math.max(mt, 1)); // entered here, the room has never seen it
         continue;
@@ -376,7 +386,7 @@ export class SyncEngine {
   /** A score changed on another device while we are connected. */
   private async onCell(key: string, s: Sub, rec: CellRec) {
     const { c } = s;
-    const local = c.times?.[rec.r] ?? 0;
+    const local = rec.r === DONE ? timeOf(c, DONE) : c.times?.[rec.r] ?? 0;
     if (rec.t > local) {
       c.times = { ...(c.times ?? {}), [rec.r]: rec.t };
       if (effective(c, rec.r) !== rec.v && applyValue(c, rec.r, rec.v) && rec.r !== DONE) c.dirty = true;

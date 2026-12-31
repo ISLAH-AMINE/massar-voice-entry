@@ -17,6 +17,7 @@ import { calcColumn, calcReady, type CalcSpec } from './calc';
 import { overviewHtml, detailsHtml, calcFormHtml, calcPreviewHtml, type ViewClass, type TableSort } from './statsView';
 import { SyncEngine, stampTimes, effective, DONE, type SyncHost, type Conflict, type Pick } from './sync/engine';
 import { conflictsHtml, defaultPicks, type Choice } from './sync/conflictView';
+import { watchForUpdate } from './update';
 import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
 import { firebaseConfig } from './sync/config';
 import { isSessionFileName, sessionFileName, packSession, unpackSession, sameClass, mergeEdits, pruneEdits, type SessionClass, type Edits } from './session';
@@ -240,7 +241,7 @@ async function addFiles(files: FileList | File[] | Opened[]) {
     } else if (existing) {
       if (Object.keys(existing.edits).length && !(await ask(`${f.name} مفتوح وفيه تعديلات غير مصدّرة. استبداله وحذف التعديلات؟`))) continue;
       sync?.forget(existing); // another class under the same file name
-      Object.assign(existing, { bytes, parsed, edits: {}, times: undefined, done: false, dirty: false, handle, lastSaved: undefined });
+      Object.assign(existing, { bytes, parsed, edits: {}, times: undefined, done: undefined, dirty: false, handle, lastSaved: undefined });
       S.undo = S.undo.filter((u) => u.classId !== f.name);
     } else {
       S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
@@ -2663,6 +2664,14 @@ if (import.meta.env.DEV) {
   (window as any).__addOpened = (opened: Opened[]) => addFiles(opened); // open files that come with a handle
   (window as any).__collisions = () => S.classes.map((c) => [c.parsed.className, warnCommandCollisions(c)]);
 }
+
+// ---------- new version ----------
+watchForUpdate(() => ($('updateBar').hidden = false));
+$('updateBtn').addEventListener('click', () => {
+  if (S.stats) commitStatsCell(); // a score being typed is kept
+  save();
+  window.setTimeout(() => location.reload(), 700); // after the autosave
+});
 
 // ---------- boot ----------
 restore().then(async () => {

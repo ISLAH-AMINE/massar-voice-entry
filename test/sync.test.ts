@@ -362,6 +362,24 @@ describe('SyncEngine (PC ⇄ phone)', () => {
     expect([a.done, a.dirty]).toEqual([false, false]);
   });
 
+  it('a device that got the mark while still on the old version (time kept, mark not) takes it after its update', async () => {
+    const hub = new MemoryHub();
+    const pc = device(hub);
+    const a = mkFile({});
+    a.done = true;
+    stampTimes(a, [DONE], 5000);
+    pc.classes.push(a);
+    await pc.engine.start();
+    await settle();
+    const phone = device(hub, pc.link);
+    const b = mkFile({});
+    b.times = { [DONE]: 5000 }; // what the old version left behind
+    phone.classes.push(b);
+    await phone.engine.start();
+    await settle();
+    expect([a.done, b.done]).toEqual([true, true]);
+  });
+
   it('learned names are shared', async () => {
     const hub = new MemoryHub();
     const pc = device(hub);
