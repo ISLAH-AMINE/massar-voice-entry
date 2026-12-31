@@ -92,7 +92,7 @@ or synced class, and updated after every entry.
   entering their score); completion and success rate (≥ 10) side by side; average, median, highest, lowest and absents; the score
   distribution (0–5 … 16–20); top 5 and students under 10; the class average from فرض 1 → 2 → 3; a sortable
   table of every student's scores and global score (red < 10, green ≥ 14, empty cells hatched).
-  A score of 0 is solid purple, here and in the entry table.
+  A score of 0 is solid orange, here and in the entry table.
 - **Global score (المعدل):** (average of the فروض × 3 + الأنشطة) / 4, with normal rounding to 2 decimals. It uses the
   فروض entered so far; without الأنشطة (or without any فرض) it is shown in grey as temporary. Not written to Excel.
 - **Change a score:** tap it in the table (number pad on a phone; in the cell on a computer, where Enter saves and
