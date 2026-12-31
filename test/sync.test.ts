@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SyncEngine, effective, stampTimes, type SyncClass, type SyncHost, type Conflict, type Pick } from '../src/sync/engine';
+import { SyncEngine, effective, stampTimes, DONE, type SyncClass, type SyncHost, type Conflict, type Pick } from '../src/sync/engine';
 import { conflictsHtml, defaultPicks } from '../src/sync/conflictView';
 import { MemoryHub, MemoryTransport } from '../src/sync/transport';
 import { newLink, linkUrl, parseLink, Cipher } from '../src/sync/crypto';
@@ -335,6 +335,31 @@ describe('SyncEngine (PC ⇄ phone)', () => {
     expect(html).toContain('&lt;b&gt;x');
     expect(html).toContain('فارغة');
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+  });
+
+  it('the «done» mark syncs like a score, last tap wins, never a question nor an unsaved file', async () => {
+    const hub = new MemoryHub();
+    const pc = device(hub);
+    const a = mkFile({});
+    a.done = true;
+    stampTimes(a, [DONE], 5000);
+    pc.classes.push(a);
+    await pc.engine.start();
+    await settle();
+    const phone = device(hub, pc.link);
+    const b = mkFile({});
+    b.done = false;
+    stampTimes(b, [DONE], 4000); // older tap
+    phone.classes.push(b);
+    await phone.engine.start();
+    await settle();
+    expect([a.done, b.done]).toEqual([true, true]);
+    expect([a.dirty, b.dirty, phone.asked.length]).toEqual([false, false, 0]);
+    expect(b.edits).toEqual({});
+    b.done = false;
+    phone.engine.localChange(b, [DONE]);
+    await settle();
+    expect([a.done, a.dirty]).toEqual([false, false]);
   });
 
   it('learned names are shared', async () => {

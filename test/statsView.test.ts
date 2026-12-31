@@ -51,6 +51,19 @@ describe('orderClasses', () => {
   });
 });
 
+describe('«done» check on the class cards', () => {
+  const [a, b] = [cls('A', {}), { ...cls('B', {}), done: true }];
+  const html = overviewHtml([a, b], { done: 0, expected: 80, pct: 0 }, 'name', 'G');
+  it('red until the teacher marks the class, then green; never inside the card button', () => {
+    expect(html).toMatch(/class="st-done no" data-stats-done="[^"]*" aria-pressed="false"/);
+    expect(html).toMatch(/class="st-done yes" data-stats-done="[^"]*" aria-pressed="true"/);
+    expect(html).not.toMatch(/<button(?:(?!<\/button>)[\s\S])*<button/);
+  });
+  it('counts the finished classes', () => {
+    expect(html.replace(/<[^>]*>/g, '')).toContain('الأقسام المنتهية: 1/2');
+  });
+});
+
 describe('overview cards: students with ≥ 10 per فرض', () => {
   const c = cls('X', { G: 4, M: 10 });
   c.students[0].entries.G = { value: 9.75 };

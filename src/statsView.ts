@@ -9,6 +9,7 @@
  *   data-stats-cell="<col>:<row>" edit this score
  *   data-stats-calc           open «🧮 حساب»
  *   data-stats-undo           undo the last change
+ *   data-stats-done="<id>"    mark the class as done / to review
  */
 import { BANDS, PASS_MARK, globalScore, level, pctLabel, round2, type ClassSummary, type Entry, type ExamStats } from './stats';
 import { calcColumn, calcReady, type CalcSpec } from './calc';
@@ -32,6 +33,7 @@ export interface ViewClass {
   exams: ViewExam[];
   students: ViewStudent[];
   summary: ClassSummary;
+  done?: boolean; // the teacher is satisfied with the scores
 }
 export interface TableSort {
   key: string; // 'num' | 'name' | 'avg' | exam col
@@ -108,6 +110,11 @@ function passCounts(c: ViewClass, keyCol: string | null): string {
   return `<div class="st-passes"><span class="st-passes-title">الحاصلون على ${num(PASS_MARK)} أو أكثر</span>${cells}</div>`;
 }
 
+/** Green = satisfied with this class; red = scores still to review. One tap switches. */
+function doneButton(c: ViewClass): string {
+  return `<button type="button" class="st-done ${c.done ? 'yes' : 'no'}" data-stats-done="${esc(c.id)}" aria-pressed="${!!c.done}" aria-label="${esc(c.name)}: القسم منتهٍ" title="${c.done ? 'أنا راضٍ عن النقط: القسم منتهٍ — اضغط لإرجاعه للمراجعة' : 'ما زالت النقط تحتاج مراجعة — اضغط عندما ينتهي القسم'}"><i aria-hidden="true">${c.done ? '✓' : ''}</i>${c.done ? 'منتهٍ' : 'للمراجعة'}</button>`;
+}
+
 export function overviewHtml(classes: ViewClass[], global: { done: number; expected: number; pct: number }, order: ClassOrder, currentCol: string): string {
   if (!classes.length) return `<p class="st-empty">افتح ملفات Massar لرؤية الإحصائيات</p>`;
   const exams = classes[0].exams;
@@ -133,7 +140,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
           return e.col === sortCol ? b.replace('class="st-bar ', 'class="st-bar sorted ') : b;
         })
         .join('');
-      return `<button class="st-card st-class" data-stats-class="${esc(c.id)}">
+      return `<div class="st-class ${c.done ? 'is-done' : 'to-review'}"><button class="st-card st-open" data-stats-class="${esc(c.id)}">
         <div class="st-card-head">
           <b class="st-class-name">${esc(c.name)}</b>
           <span class="st-sub">${num(c.students.length)} تلميذ</span>
@@ -141,7 +148,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
         </div>
         ${bars}
         ${passCounts(c, order === 'pass' ? passExam?.col ?? null : null)}
-      </button>`;
+      </button>${doneButton(c)}</div>`;
     })
     .join('');
   return `<div class="st-page">
@@ -152,6 +159,7 @@ export function overviewHtml(classes: ViewClass[], global: { done: number; expec
         <b>التقدم العام</b>
         <span>${num(global.done)} من ${num(global.expected)} نقطة مُدخلة</span>
         <span class="st-sub">${classes.length} أقسام × ${classes[0]?.exams.length ?? 4} أعمدة · ${left ? `بقيت ${num(left)}` : 'اكتمل كل شيء ✓'}</span>
+        <span class="st-sub">الأقسام المنتهية: ${num(`${classes.filter((c) => c.done).length}/${classes.length}`)}</span>
       </div>
     </section>
     ${orderBar}
@@ -384,6 +392,7 @@ export function detailsHtml(c: ViewClass, col: string, sort: TableSort, edit?: C
     <header class="st-head">
       <button class="btn ghost st-back" data-stats-back>→ رجوع</button>
       <div><h2>${esc(c.name)}</h2><span class="st-sub">${esc(c.subject)} · ${num(c.students.length)} تلميذ</span></div>
+      ${doneButton(c)}
     </header>
     <nav class="st-seg" role="tablist">${c.exams
       .map((e) => `<button role="tab" aria-selected="${e.col === exam.col}" class="${e.col === exam.col ? 'active' : ''}" data-stats-exam="${e.col}" title="${esc(e.label)}">${esc(e.short)}</button>`)

@@ -20,6 +20,9 @@ import type { Transport } from './transport';
 
 export type Edits = Record<string, number | null>;
 
+/** The «class is done» mark (dashboard) travels like a score cell, with this name instead of a cell ref. */
+export const DONE = '@done';
+
 export interface SyncClass {
   fileName: string;
   bytes: Uint8Array;
@@ -29,6 +32,8 @@ export interface SyncClass {
   /** server-clock ms of the last local/remote change per cell ref */
   times?: Record<string, number>;
   aliases?: Record<string, number>;
+  /** the teacher is satisfied with this class's scores */
+  done?: boolean;
 }
 
 /** The two devices have a different score for the same cell and nothing says which is right. */
@@ -72,6 +77,7 @@ const parseRef = (ref: string) => {
 };
 
 export function baseline(c: SyncClass, ref: string): number | null | undefined {
+  if (ref === DONE) return 0;
   const p = parseRef(ref);
   const st = p && c.parsed.students.find((s) => s.row === p.row);
   if (!p || !st || !c.parsed.exams.some((e) => e.col === p.col)) return undefined; // not a score cell
@@ -79,11 +85,16 @@ export function baseline(c: SyncClass, ref: string): number | null | undefined {
 }
 
 export function effective(c: SyncClass, ref: string): number | null {
+  if (ref === DONE) return c.done ? 1 : 0;
   return ref in c.edits ? c.edits[ref] : (baseline(c, ref) ?? null);
 }
 
 /** Set a cell's effective value. false = not a score cell of this class. */
 export function applyValue(c: SyncClass, ref: string, v: number | null): boolean {
+  if (ref === DONE) {
+    c.done = v === 1;
+    return true;
+  }
   const base = baseline(c, ref);
   if (base === undefined) return false;
   if (v === base) delete c.edits[ref];
@@ -296,7 +307,9 @@ export class SyncEngine {
     const setTime = (ref: string, t: number) => (c.times = { ...(c.times ?? {}), [ref]: t });
     const take = (ref: string, v: number | null, t: number) => {
       setTime(ref, Math.max(t, 1));
-      if (applyValue(c, ref, v)) c.dirty = changed = true;
+      if (!applyValue(c, ref, v)) return;
+      changed = true;
+      if (ref !== DONE) c.dirty = true; // the mark is not part of the Excel file
     };
     const keep = (ref: string, t: number) => {
       setTime(ref, t);
@@ -316,6 +329,11 @@ export class SyncEngine {
       const tt = rec ? rec.t : 0;
       if (mine === theirs) {
         if (tt > mt) setTime(ref, tt);
+        continue;
+      }
+      if (ref === DONE) {
+        if (mt >= tt) keep(ref, mt); // never a question: the last tap wins
+        else take(ref, theirs, tt);
         continue;
       }
       const rank = (t: number) => Math.min(t, 2);
@@ -361,7 +379,7 @@ export class SyncEngine {
     const local = c.times?.[rec.r] ?? 0;
     if (rec.t > local) {
       c.times = { ...(c.times ?? {}), [rec.r]: rec.t };
-      if (effective(c, rec.r) !== rec.v && applyValue(c, rec.r, rec.v)) c.dirty = true;
+      if (effective(c, rec.r) !== rec.v && applyValue(c, rec.r, rec.v) && rec.r !== DONE) c.dirty = true;
       this.host.changed(c);
     } else if (rec.t < local && effective(c, rec.r) !== rec.v) {
       await this.pushCell(key, s, rec.r); // ours is newer (made offline)

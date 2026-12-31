@@ -15,7 +15,7 @@ import qrcode from 'qrcode-generator';
 import { classSummary, globalSummary, type Entry } from './stats';
 import { calcColumn, calcReady, type CalcSpec } from './calc';
 import { overviewHtml, detailsHtml, calcFormHtml, calcPreviewHtml, type ViewClass, type TableSort } from './statsView';
-import { SyncEngine, stampTimes, effective, type SyncHost, type Conflict, type Pick } from './sync/engine';
+import { SyncEngine, stampTimes, effective, DONE, type SyncHost, type Conflict, type Pick } from './sync/engine';
 import { conflictsHtml, defaultPicks, type Choice } from './sync/conflictView';
 import { newLink, linkUrl, parseLink, type LinkInfo } from './sync/crypto';
 import { firebaseConfig } from './sync/config';
@@ -34,6 +34,7 @@ interface ClassState {
   handle?: FileSystemFileHandle; // the original file on disk (Chrome/Edge on a computer) → save overwrites it
   lastSaved?: Uint8Array; // what we last wrote there (to detect changes made outside the app)
   times?: Record<string, number>; // when each cell last changed, linked or not (decides which device is newer)
+  done?: boolean; // marked «منتهٍ» in the dashboard: the teacher is satisfied with the scores
 }
 interface UndoEntry {
   classId: string;
@@ -175,8 +176,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     idbSet('session', {
-      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times }) => ({
-        id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times, // file handles survive in IndexedDB
+      classes: S.classes.map(({ id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times, done }) => ({
+        id, fileName, bytes, edits, dirty, aliases, handle, lastSaved, times, done, // file handles survive in IndexedDB
       })),
       activeId: S.activeId,
       examCol: S.examCol,
@@ -239,7 +240,7 @@ async function addFiles(files: FileList | File[] | Opened[]) {
     } else if (existing) {
       if (Object.keys(existing.edits).length && !(await ask(`${f.name} مفتوح وفيه تعديلات غير مصدّرة. استبداله وحذف التعديلات؟`))) continue;
       sync?.forget(existing); // another class under the same file name
-      Object.assign(existing, { bytes, parsed, edits: {}, times: undefined, dirty: false, handle, lastSaved: undefined });
+      Object.assign(existing, { bytes, parsed, edits: {}, times: undefined, done: false, dirty: false, handle, lastSaved: undefined });
       S.undo = S.undo.filter((u) => u.classId !== f.name);
     } else {
       S.classes.push({ id: f.name, fileName: f.name, bytes, parsed, edits: {}, dirty: false, handle });
@@ -1393,7 +1394,7 @@ function viewClass(c: ClassState): ViewClass {
     entries: Object.fromEntries(exams.map((e) => [e.col, { value: current(c, st, e.col), absent: false } as Entry])),
   }));
   const summary = classSummary({ students, exams, entry: (s, col) => s.entries[col] });
-  return { id: c.id, name: c.parsed.className || c.fileName, subject: c.parsed.subject, exams, students, summary };
+  return { id: c.id, name: c.parsed.className || c.fileName, subject: c.parsed.subject, exams, students, summary, done: !!c.done };
 }
 
 function renderStats() {
@@ -1774,7 +1775,7 @@ el.statsBtn.addEventListener('click', () => (S.stats ? leaveStats() : openStats(
 el.stats.addEventListener('click', (e) => {
   if ((e.target as HTMLElement).id === 'statsCell') return; // moving the caret
   const t = (e.target as HTMLElement).closest<HTMLElement>(
-    '[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort],[data-stats-order],[data-stats-cell],[data-stats-calc],[data-stats-undo]',
+    '[data-stats-class],[data-stats-back],[data-stats-exam],[data-stats-missing],[data-stats-sort],[data-stats-order],[data-stats-cell],[data-stats-calc],[data-stats-undo],[data-stats-done]',
   );
   if (!S.stats) return;
   commitStatsCell(); // anywhere else: the score being typed is saved first
@@ -1783,6 +1784,15 @@ el.stats.addEventListener('click', (e) => {
   if (d.statsCell) {
     const [col, row] = d.statsCell.split(':');
     return openStatsCell(col, +row);
+  }
+  if (d.statsDone) {
+    const c = S.classes.find((x) => x.id === d.statsDone);
+    if (!c) return;
+    c.done = !c.done;
+    cellsChanged(c, [DONE]);
+    save();
+    renderStats();
+    return [...el.stats.querySelectorAll<HTMLElement>('[data-stats-done]')].find((b) => b.dataset.statsDone === c.id)?.focus({ preventScroll: true });
   }
   if (d.statsCalc !== undefined) return openCalc();
   if (d.statsUndo !== undefined) return undo();
