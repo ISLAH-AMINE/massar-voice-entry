@@ -1897,7 +1897,7 @@ function renderTable() {
       const tds = exams
         .map((e) => {
           const ref = e.col + st.row;
-          const cls = ['score', 'mono', e.col === S.examCol ? 'active-col' : 'other-col', ref in c.edits ? 'edited' : ''].join(' ');
+          const cls = ['score', 'mono', e.col === S.examCol ? 'active-col' : 'other-col', ref in c.edits ? 'edited' : '', current(c, st, e.col) === 0 ? 'zero' : ''].join(' ');
           if (p && p.student.row === st.row && p.examCol === e.col) {
             const old = current(c, st, e.col);
             return `<td class="${cls} editing"><input id="cellInput" inputmode="decimal" autocomplete="off" dir="ltr" value="${esc(p.text)}" placeholder="${old !== null ? fmt(old) : '—'}" /></td>`;

@@ -64,6 +64,15 @@ describe('«done» check on the class cards', () => {
   });
 });
 
+it('a score of 0 has its own colour; an empty cell and 0.25 do not', () => {
+  const c = cls('Z', {});
+  [0, 0.25, null].forEach((v, i) => (c.students[i].entries.G = { value: v }));
+  c.summary = classSummary({ students: c.students, exams, entry: (s, col) => s.entries[col] });
+  const html = detailsHtml(c, 'G', { key: 'num', dir: 1 });
+  const classOf = (row: number) => new RegExp(`<td class="([^"]*)" data-stats-cell="G:${row}"`).exec(html)?.[1];
+  expect([18, 19, 20].map(classOf)).toEqual(['zero', 'lo', 'empty']);
+});
+
 describe('overview cards: students with ≥ 10 per فرض', () => {
   const c = cls('X', { G: 4, M: 10 });
   c.students[0].entries.G = { value: 9.75 };

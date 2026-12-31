@@ -469,6 +469,8 @@ tr.all-done td { text-align: center; padding: 28px 12px; color: var(--accent); f
 .st-table td.n { color: var(--muted); font-size: 12px; }
 .st-table td.lo { background: #fef2f2; font-weight: 600; }
 .st-table td.hi { background: #f0fdf4; font-weight: 600; }
+/* a score of 0: solid purple, impossible to miss (both tables) */
+.st-table td.zero, .st-legend .zero, td.score.zero:not(.editing), tr.hl td.score.zero:not(.editing) { background: #7c3aed; color: #fff; font-weight: 700; }
 .st-table td.empty { color: #9aa3ad; background: repeating-linear-gradient(135deg, #fafbfc 0 6px, #f1f3f6 6px 12px); }
 .st-table td.abs { color: var(--muted); font-style: italic; }
 .st-table td.avg { font-weight: 700; border-inline-start: 2px solid var(--line); }

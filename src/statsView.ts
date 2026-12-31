@@ -277,7 +277,7 @@ function cell(e: Entry | undefined, col: string, row: number, edit?: CellEdit): 
     return `<td class="editing" ${at}><input id="statsCell" inputmode="decimal" autocomplete="off" dir="ltr" aria-label="النقطة" value="${esc(edit.text)}" /></td>`;
   const on = edit ? ' editing' : '';
   if (v == null) return `<td class="empty${on}" ${at} title="اضغط لإدخال النقطة">—</td>`;
-  return `<td class="${v < PASS_MARK ? 'lo' : v >= 14 ? 'hi' : ''}${on}" ${at} title="اضغط لتغيير النقطة">${v.toFixed(2)}</td>`;
+  return `<td class="${v === 0 ? 'zero' : v < PASS_MARK ? 'lo' : v >= 14 ? 'hi' : ''}${on}" ${at} title="اضغط لتغيير النقطة">${v.toFixed(2)}</td>`;
 }
 
 function table(c: ViewClass, sort: TableSort, edit?: CellEdit | null, canUndo = false): string {
@@ -310,7 +310,7 @@ function table(c: ViewClass, sort: TableSort, edit?: CellEdit | null, canUndo = 
       const { value: a, partial } = scoreOf(s);
       return `<tr><td class="n">${s.num}</td><td class="name">${esc(s.name)}</td>${c.exams
         .map((e) => cell(s.entries[e.col], e.col, s.row, edit?.row === s.row && edit.col === e.col ? edit : undefined))
-        .join('')}<td class="avg ${a == null ? 'empty' : partial ? 'tmp' : a < PASS_MARK ? 'lo' : a >= 14 ? 'hi' : ''}"${partial ? ' title="مؤقت: تنقص الأنشطة أو الفروض"' : ''}>${f2(a)}</td></tr>`;
+        .join('')}<td class="avg ${a == null ? 'empty' : partial ? 'tmp' : a === 0 ? 'zero' : a < PASS_MARK ? 'lo' : a >= 14 ? 'hi' : ''}"${partial ? ' title="مؤقت: تنقص الأنشطة أو الفروض"' : ''}>${f2(a)}</td></tr>`;
     })
     .join('');
   return `<div class="st-tools">
@@ -319,7 +319,7 @@ function table(c: ViewClass, sort: TableSort, edit?: CellEdit | null, canUndo = 
   </div>
   <p class="st-sub st-edit-hint">اضغط على أي نقطة لتغييرها</p>
   <div class="st-table-wrap"><table class="st-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>
-  <p class="st-legend"><span class="lo">أقل من 10</span><span class="hi">14 فما فوق</span><span class="empty">— بدون نقطة</span><span class="tmp">معدل مؤقت (تنقص الأنشطة أو الفروض)</span></p>
+  <p class="st-legend"><span class="zero">0</span><span class="lo">أقل من 10</span><span class="hi">14 فما فوق</span><span class="empty">— بدون نقطة</span><span class="tmp">معدل مؤقت (تنقص الأنشطة أو الفروض)</span></p>
   <p class="st-sub st-formula">المعدل = (معدل الفروض × 3 + الأنشطة) ÷ 4</p>`;
 }
 
